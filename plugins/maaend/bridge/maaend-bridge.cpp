@@ -15,6 +15,7 @@
 #include <ws2tcpip.h>
 
 #include "winhttp_transport.h"
+#include "generated/mcp_http.hpp"
 
 #include <atomic>
 #include <cstdio>
@@ -57,8 +58,9 @@ void SendAll(SOCKET sock, const std::string& data) {
   }
 }
 
-void SendJsonResponse(SOCKET sock, int status, const std::string& body) {
+void SendJsonResponse(SOCKET sock, int status, const std::string& body, bool allowPost = false) {
   const char* reason = status == 200 ? "OK"
+                       : status == 202 ? "Accepted"
                        : status == 400 ? "Bad Request"
                        : status == 401 ? "Unauthorized"
                        : status == 403 ? "Forbidden"
@@ -72,7 +74,9 @@ void SendJsonResponse(SOCKET sock, int status, const std::string& body) {
                      "\r\nContent-Type: application/json; charset=utf-8\r\n"
                      "Content-Length: " +
                      std::to_string(body.size()) +
-                     "\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n";
+                     "\r\nConnection: close\r\nCache-Control: no-store\r\n";
+  if (allowPost) head += "Allow: POST\r\n";
+  head += "\r\n";
   SendAll(sock, head + body);
 }
 
@@ -198,7 +202,26 @@ void HandleConnection(SOCKET sock) {
                            !token.empty(), token, req.body.size());
   if (!decision.allowed) {
     SendJsonResponse(sock, decision.http_status,
-                     maaend::Stringify(maaend::MakeError(decision.code, decision.message)));
+                     maaend::Stringify(maaend::MakeError(decision.code, decision.message)),
+                     decision.http_status == 405 && req.path == "/mcp");
+    ::closesocket(sock);
+    return;
+  }
+  BridgeContext ctx{g_transport, &g_options};
+  auto dispatch = [&](const std::string& path, const maaend::json::JsonObject& args) {
+    if (IsWriteRoute(path)) {
+      std::lock_guard<std::mutex> lock(g_write_mutex);
+      return maaend::Dispatch(ctx, path, args);
+    }
+    return maaend::Dispatch(ctx, path, args);
+  };
+  if (req.path == "/mcp") {
+    const auto reply = pudding::mcp::Handle(req.body, header_or_empty("mcp-protocol-version"),
+        [&](const std::string& path, const std::string& body) {
+          const auto response = dispatch(path, maaend::json::JsonObject::Parse(winrt::to_hstring(body)));
+          return pudding::mcp::HttpReply{200, maaend::SerializeResponse(response)};
+        });
+    SendJsonResponse(sock, reply.status, reply.body);
     ::closesocket(sock);
     return;
   }
@@ -213,14 +236,7 @@ void HandleConnection(SOCKET sock) {
       return;
     }
   }
-  BridgeContext ctx{g_transport, &g_options};
-  maaend::json::JsonObject response;
-  if (IsWriteRoute(req.path)) {
-    std::lock_guard<std::mutex> lock(g_write_mutex);
-    response = maaend::Dispatch(ctx, req.path, args);
-  } else {
-    response = maaend::Dispatch(ctx, req.path, args);
-  }
+  const auto response = dispatch(req.path, args);
   int status = 200;
   if (req.path.rfind("/host/", 0) == 0 && response.HasKey(L"error"))
     status = pudding::disclosure::Text(response.GetNamedObject(L"error"), L"code") == "outcome_unknown" ? 504 : 409;

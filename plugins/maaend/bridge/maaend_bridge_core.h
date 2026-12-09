@@ -350,7 +350,7 @@ struct RouteInfo {
 
 inline const std::vector<RouteInfo>& Routes() {
   static const std::vector<RouteInfo> routes = {
-      {"/health", "GET"},         {"/status", "POST"},   {"/catalog/search", "POST"},
+      {"/health", "GET"},         {"/mcp", "POST"},      {"/status", "POST"},   {"/catalog/search", "POST"},
       {"/catalog/describe", "POST"}, {"/read", "POST"},  {"/invoke", "POST"},
       {"/task/stop", "POST"},     {"/config/read", "POST"},
       {"/config/update", "POST"},
@@ -408,7 +408,7 @@ inline InboundDecision CheckInbound(std::string_view method, std::string_view ra
   }
   const RouteInfo* route = FindRoute(raw_path);
   if (!route) return deny(404, "unknown_route", "未知路径");
-  if (method != route->method) {
+  if (method != route->method && raw_path != "/mcp") {
     return deny(405, "method_not_allowed", "该路径不支持此 HTTP 方法");
   }
   if (host_header.empty()) return deny(400, "missing_host", "缺少 Host 头");
@@ -425,6 +425,9 @@ inline InboundDecision CheckInbound(std::string_view method, std::string_view ra
   if (token_header.empty()) return deny(401, "missing_token", "缺少 X-Pudding-Token 头");
   if (!ConstantTimeEqual(token_header, expected_token)) {
     return deny(403, "bad_token", "访问令牌不匹配");
+  }
+  if (method != route->method) {
+    return deny(405, "method_not_allowed", "该路径不支持此 HTTP 方法");
   }
   if (content_length > kMaxInboundBody) {
     return deny(413, "request_too_large", "请求体超出上限");

@@ -4,15 +4,15 @@ C++ 原生桥包装 MaaEnd（MXU）已有本地 API，使用与 Tauri GUI 共享
 
 ## 使用
 
-交付目录为 `dist/plugins/maaend/`，在 Pudding 中导入该目录后按需启用。由用户手动启动 MaaEnd、启用本机 Web 服务，并准备实例、控制器和资源；桥不自动启动 GUI、不扫描端口或新建实例。
+交付目录为 `dist/plugins/maaend/`，在 Pudding 中导入该目录，启动桥后启用插件。由用户手动启动 MaaEnd、启用本机 Web 服务，并准备实例、控制器和资源；桥不自动启动 GUI、不扫描端口或新建实例。
 
-为桥和 Pudding 设置同一份进程环境变量 `MAAEND_BRIDGE_TOKEN`。在交付目录运行 `start-bridge.ps1`，后端端口不是默认 12701 时使用 `-UpstreamPort`。桥默认监听 `127.0.0.1:23121`。令牌不进入插件清单或包体。
+为桥和 Pudding 设置同一份进程环境变量 `MAAEND_BRIDGE_TOKEN`。在交付目录运行 `start-bridge.ps1`，后端端口不是默认 12701 时使用 `-UpstreamPort`。桥的 MCP 入口为 `http://127.0.0.1:23121/mcp`。令牌不进入插件清单或包体。
 
 开发构建使用 `bridge/build.cmd`，输出在 `target/bridge/maaend/`；`--test` 只编译夹具，不运行。生产包无需源码和编译器，不依赖本机 `test/local-adapters/` 资料。
 
 ## 任务与选项
 
-工具注册为 `maaend.http.*`：status、catalog.search、catalog.describe、read、invoke、task.stop、config.read、config.update。通用插件/MCP 生态仍由主程序负责，本桥没有上游 MCP 依赖。
+工具注册为 `plugin.maaend.*`：status、catalog.search、catalog.describe、read、invoke、task.stop、config.read、config.update。提供者把工具调用转交给现有 MaaEnd 本机 API。
 
 - invoke 需要实时目录 hash、实例 ID 与任务名称，读取该实例既有 selectedTasks 和 optionValues；同名任务重复时必须给出 selectedTaskId，不猜第一条。停用、未绑定或不兼容的任务明确拒绝。
 - 按 GUI 的顺序生成任务自身、全局、资源、控制器、任务及嵌套选项的 pipeline_override，处理 select、switch、checkbox、input 和 hotkey；未保存值使用声明默认值，未知类型在提交前拒绝。
@@ -57,7 +57,7 @@ WinHTTP 仅连接指定回环端口，关闭代理和重定向；WinSock 仅绑�
 
 运行时结构检查是独立的按需缺口入口，必须说明本轮常规接口的具体缺口证据；不随状态读取自动解锁，不作为常态操作或快捷任务准备。Python 桥只检查静态字典与参数元数据，MaaEnd 只检查已有后端 JSON 结构，不返回原始凭据、不执行未知方法或属性。
 
-公共实现维护在 `packages/bridge-disclosure/`，从插件清单生成本插件 `bridge/generated/`；独立拆仓构建使用随插件维护的生成文件。`bridge/build.cmd --production` 仅编译产品原生文件，不构建或运行夹具。构建与缺口结构检查不构成真实宿主或游戏执行验收。
+公共实现维护在 `packages/bridge-disclosure/`，从 `bridge/tools.json` 和插件清单生成本插件 `bridge/generated/`；独立拆仓构建使用随插件维护的生成文件。`bridge/build.cmd --production` 仅编译产品原生文件，不构建或运行夹具。构建与缺口结构检查不构成真实宿主或游戏执行验收。
 
 
 动态补足还提供动作预览、一次性方法调用和已有字段修改。必须先取得桥根据真实目录缺口签发的凭据及现场成员凭据；预览不执行，执行只能提交绑定本次会话和参数的一次性计划，最长五分钟有效，重连清空。动态写工具保持按需、高风险、串行、禁止无人值守和自动重试，不进入常态流程或快捷任务。已有业务接口和明确限制继续生效，具体边界见源码公共模块说明。
