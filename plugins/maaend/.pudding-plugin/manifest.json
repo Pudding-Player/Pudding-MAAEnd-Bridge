@@ -4,7 +4,15 @@
   "name": "MaaEnd 桥",
   "version": "0.3.1",
   "versionUrl": "https://raw.githubusercontent.com/Pudding-Player/Pudding-MAAEnd-Bridge/main/plugins/maaend/version.json",
-  "description": "MaaEnd 独立原生适配：发现任务与实例，按既有选项运行任务，停止并核实，版本化调整任务顺序、启停与声明参数。",
+  "description": "浏览 MaaEnd 任务和选项，按已保存的实例配置运行单个任务或队列，查看进度和运行历史，调整任务顺序、启停和选项。",
+  "officialSource": {
+    "repository": "MaaEnd/MaaEnd",
+    "version": "v3.5.0",
+    "revision": "d2fe94cd162f96b6f50efe13645365071cfa39b4",
+    "publishedAt": "2026-12-11",
+    "bytes": 47153216,
+    "sha256": "27beaf49a964b80c6334470a709e19a92a9374e0ab34f4c6758e08159a89db11"
+  },
   "skills": [
     "./skills"
   ],
@@ -89,7 +97,8 @@
         "alwaysLoad": false,
         "exposure": "afterRead",
         "promptVisible": false,
-        "timeoutMs": 30000
+        "timeoutMs": 30000,
+        "idempotency": "neverRetry"
       },
       "task.stop": {
         "effect": "gameWrite",
@@ -104,7 +113,8 @@
         "alwaysLoad": false,
         "exposure": "afterRead",
         "promptVisible": false,
-        "timeoutMs": 25000
+        "timeoutMs": 25000,
+        "idempotency": "neverRetry"
       },
       "config.read": {
         "effect": "readOnly",
@@ -242,6 +252,39 @@
         "promptVisible": false,
         "maxResultChars": 20000,
         "timeoutMs": 30000
+      },
+      "queue.run": {
+        "effect": "gameWrite",
+        "effectIsDynamic": false,
+        "concurrencySafe": false,
+        "risk": "high",
+        "concurrency": "gameExclusive",
+        "leaseScope": "game:maaend",
+        "cancellation": "cooperative",
+        "verification": "state",
+        "modelUsage": "none",
+        "maxResultChars": 32000,
+        "deferred": true,
+        "alwaysLoad": false,
+        "exposure": "afterRead",
+        "promptVisible": false,
+        "timeoutMs": 30000,
+        "idempotency": "neverRetry"
+      },
+      "task.history": {
+        "effect": "readOnly",
+        "effectIsDynamic": false,
+        "concurrencySafe": true,
+        "risk": "observe",
+        "concurrency": "readParallel",
+        "modelUsage": "none",
+        "verification": "state",
+        "maxResultChars": 48000,
+        "deferred": true,
+        "alwaysLoad": false,
+        "exposure": "afterRead",
+        "promptVisible": false,
+        "timeoutMs": 25000
       }
     },
     "toolAliases": {
@@ -258,7 +301,9 @@
       "host.inspect": "maaend.http.host.inspect",
       "host.prepare": "maaend.http.host.prepare",
       "host.invoke": "maaend.http.host.invoke",
-      "host.set": "maaend.http.host.set"
+      "host.set": "maaend.http.host.set",
+      "queue.run": "maaend.http.queue.run",
+      "task.history": "maaend.http.task.history"
     }
   }
 }

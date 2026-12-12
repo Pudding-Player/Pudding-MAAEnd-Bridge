@@ -15,6 +15,7 @@
 #include <ws2tcpip.h>
 
 #include "winhttp_transport.h"
+#include "package_catalog.hpp"
 #include "generated/mcp_http.hpp"
 
 #include <atomic>
@@ -32,13 +33,13 @@ using maaend::BridgeContext;
 using maaend::BridgeOptions;
 
 BridgeOptions g_options;
-maaend::WinHttpTransport* g_transport = nullptr;
+maaend::ITransport* g_transport = nullptr;
 std::atomic<int> g_active_connections{0};
 // 写类端点串行化：invoke / task/stop / config/update 一次只有一个在飞。
 std::mutex g_write_mutex;
 
 bool IsWriteRoute(const std::string& path) {
-  return path == "/invoke" || path == "/task/stop" || path == "/config/update" || path == "/host/invoke" || path == "/host/set";
+  return path == "/invoke" || path == "/queue/run" || path == "/task/stop" || path == "/config/update" || path == "/host/invoke" || path == "/host/set";
 }
 
 std::string ReadTokenFromEnv() {
@@ -279,7 +280,8 @@ int RunServer() {
     WSACleanup();
     return 1;
   }
-  std::fprintf(stderr, "maaend-bridge: listening on 127.0.0.1:%d, upstream 127.0.0.1:%d\n",
+  if (g_options.offline) std::fprintf(stderr, "maaend-bridge: 127.0.0.1:%d (offline catalog)\n", g_options.port);
+  else std::fprintf(stderr, "maaend-bridge: listening on 127.0.0.1:%d, upstream 127.0.0.1:%d\n",
                g_options.port, g_options.upstream_port);
   std::fprintf(stderr, "maaend-bridge: token env '%s'%s\n", g_options.token_env.c_str(),
                ReadTokenFromEnv().empty() ? " (NOT SET - all requests will be refused)" : "");
@@ -321,6 +323,23 @@ int main(int argc, char** argv) {
   }
   g_options = *options;
   winrt::init_apartment(winrt::apartment_type::multi_threaded);
+  if (g_options.offline) {
+    try {
+      std::wstring root(32768, L'\0');
+      const auto count = GetEnvironmentVariableW(L"MAAEND_CATALOG_DIR", root.data(), static_cast<DWORD>(root.size()));
+      if (!count || count >= root.size()) throw std::runtime_error("Set MAAEND_CATALOG_DIR for --offline");
+      root.resize(count);
+      maaend::PackageCatalog catalog(root);
+      g_transport = &catalog;
+      return RunServer();
+    } catch (const std::exception& error) {
+      std::fprintf(stderr, "maaend-bridge: %s\n", error.what());
+      return 2;
+    } catch (...) {
+      std::fputs("maaend-bridge: invalid package declarations\n", stderr);
+      return 2;
+    }
+  }
   maaend::WinHttpTransport transport(g_options);
   g_transport = &transport;
   return RunServer();

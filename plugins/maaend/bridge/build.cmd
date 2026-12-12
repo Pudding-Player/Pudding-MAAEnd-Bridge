@@ -18,16 +18,17 @@ rem build into this bridge directory instead (repo split preparation).
 if not exist "%REPO%\.git" if not exist "%REPO%\Cargo.toml" set "REPO=%ROOT%"
 set "OUT=%REPO%\target\bridge\maaend"
 if defined PUDDING_BUILD_OUTPUT set "OUT=%PUDDING_BUILD_OUTPUT%"
-set "TEMP=%REPO%\target\.tmp\local-adapters"
+set "TEMP=%REPO%\target\tmp"
 if defined PUDDING_BUILD_TMP set "TEMP=%PUDDING_BUILD_TMP%"
 set "TMP=%TEMP%"
+set "TMPDIR=%TEMP%"
 if not exist "%TEMP%" mkdir "%TEMP%"
 if errorlevel 1 exit /b 1
 if not exist "%OUT%" mkdir "%OUT%"
 if errorlevel 1 exit /b 1
 
 if exist "%REPO%\scripts\generate-adapter-disclosure.mjs" (
-  node "%REPO%\scripts\generate-adapter-disclosure.mjs" --plugin=maaend
+  call pnpm exec node "%REPO%\scripts\generate-adapter-disclosure.mjs" --plugin=maaend
   if errorlevel 1 exit /b 1
 )
 
@@ -63,6 +64,22 @@ call "%VCVARS%" >nul
 if errorlevel 1 (
   echo    vcvars64 initialization failed.
   exit /b 1
+)
+
+rem vcvars can miss a separately installed Windows SDK.
+if not exist "!WindowsSdkDir!Include\!WindowsSDKVersion!um\winsock2.h" (
+  set "KITS=%ProgramFiles(x86)%\Windows Kits\10"
+  set "SDK="
+  for /f "delims=" %%V in ('dir /b /ad /o-n "!KITS!\Include\10.*" 2^>nul') do (
+    if not defined SDK if exist "!KITS!\Include\%%V\cppwinrt\winrt\Windows.Data.Json.h" if exist "!KITS!\Lib\%%V\um\x64\windowsapp.lib" if exist "!KITS!\Lib\%%V\ucrt\x64\ucrt.lib" set "SDK=%%V"
+  )
+  if not defined SDK (
+    echo Windows SDK with C++/WinRT headers not found. 1>&2
+    exit /b 1
+  )
+  for %%D in (ucrt shared um winrt cppwinrt) do set "INCLUDE=!INCLUDE!;!KITS!\Include\!SDK!\%%D"
+  set "LIB=!LIB!;!KITS!\Lib\!SDK!\um\x64;!KITS!\Lib\!SDK!\ucrt\x64"
+  set "PATH=!KITS!\bin\!SDK!\x64;!PATH!"
 )
 
 set "COMMON=/nologo /utf-8 /std:c++20 /EHsc /W3 /guard:cf /DWINRT_LEAN_AND_MEAN"

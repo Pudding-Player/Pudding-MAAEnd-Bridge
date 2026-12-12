@@ -3,7 +3,7 @@
     "path": "/status",
     "name": "status",
     "title": "MaaEnd 总览",
-    "description": "读取 MaaEnd 后端心跳、MaaFramework 初始化状态、全部实例状态（connected/resource_loaded/tasker_inited/is_running/task_run_state）与当前任务目录指纹（catalogHash）。所有写操作前先用它核对环境与实例就绪情况。",
+    "description": "区分实时连接和本地离线目录，查看 MaaEnd 版本、任务和选项数量。实时连接还提供框架状态、实例和配置修订。",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -14,7 +14,7 @@
     "path": "/catalog/search",
     "name": "catalog.search",
     "title": "MaaEnd 任务目录搜索",
-    "description": "在运行中宿主实时反射的任务目录里按关键词检索任务与选项（名称、条目、翻译标签、说明），返回 catalogHash 供后续写操作作证据。",
+    "description": "按名称、标签、说明或入口查询任务和选项。传空 query 分页浏览，按 kind 筛选，按 nextOffset 续查。离线目录仅供查阅。",
     "inputSchema": {
       "type": "object",
       "required": [
@@ -23,13 +23,26 @@
       "properties": {
         "query": {
           "type": "string",
-          "minLength": 1,
+          "minLength": 0,
           "maxLength": 200
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 50
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "task",
+            "option"
+          ]
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000,
+          "default": 0
         }
       },
       "additionalProperties": false
@@ -39,7 +52,7 @@
     "path": "/catalog/describe",
     "name": "catalog.describe",
     "title": "MaaEnd 任务/选项详情",
-    "description": "查看运行中宿主声明的某个任务（条目、分组、控制器/资源要求、选项列表）或某个选项（类型、候选项、输入约束、默认值）的完整定义，附 catalogHash。",
+    "description": "读取一项任务或选项的声明、默认值、适用范围及分支选项。用 kind 区分同名对象，候选较多时按 nextOffset 续查。",
     "inputSchema": {
       "type": "object",
       "required": [
@@ -50,6 +63,25 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 200
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "task",
+            "option"
+          ]
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000,
+          "default": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 30
         }
       },
       "additionalProperties": false
@@ -106,6 +138,78 @@
     }
   },
   {
+    "path": "/queue/run",
+    "name": "queue.run",
+    "title": "MaaEnd 按顺序运行任务队列",
+    "description": "按指定顺序一次提交同一实例内已启用的既有条目，不改变保存的顺序。先从 config.read 取得条目 ID、revision 与 catalogHash。回执只确认接纳，结果需另查。",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "instanceId",
+        "catalogHash",
+        "baseRevision",
+        "selectedTaskIds"
+      ],
+      "properties": {
+        "instanceId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "catalogHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "baseRevision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "selectedTaskIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "minItems": 1,
+          "maxItems": 128,
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "path": "/task/history",
+    "name": "task.history",
+    "title": "MaaEnd 运行历史",
+    "description": "按实例从新到旧读取运行摘要、起止时间、队列结果与逐项状态。只读桌面端已保存的记录，不返回日志正文。核对时间与任务 ID，避免混用旧记录。",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "instanceId"
+      ],
+      "properties": {
+        "instanceId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000,
+          "default": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "default": 3
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
     "path": "/task/stop",
     "name": "task.stop",
     "title": "MaaEnd 停止任务",
@@ -135,6 +239,11 @@
         "instanceId": {
           "type": "string",
           "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "includeOptions": {
+          "type": "boolean",
+          "default": true,
+          "description": "只查任务队列与条目 ID 时设为 false。"
         }
       },
       "additionalProperties": false

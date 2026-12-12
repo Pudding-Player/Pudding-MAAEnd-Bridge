@@ -24,6 +24,7 @@
 #include <bcrypt.h>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cwctype>
 #include <map>
 #include <optional>
@@ -65,12 +66,13 @@ struct BridgeOptions {
   int stop_poll_interval_ms = 300;     // 停止后回读状态的间隔
   int stop_poll_attempts = 10;         // 停止后回读状态的次数上限
   int upstream_receive_timeout_ms = 10000;
+  bool offline = false;
 };
 
 inline std::string UsageText() {
   return "maaend-bridge - MaaEnd 本机 HTTP 契约反射桥\n"
          "用法: maaend-bridge.exe [--port 23121] [--upstream-port 12701] "
-         "[--token-env MAAEND_BRIDGE_TOKEN]\n"
+         "[--token-env MAAEND_BRIDGE_TOKEN] [--offline]\n"
          "只监听 127.0.0.1；只访问 127.0.0.1 上已运行的 MaaEnd；不启动、不注入任何目标程序。\n";
 }
 
@@ -93,7 +95,9 @@ inline std::optional<BridgeOptions> ParseOptions(int argc, char** argv) {
       if (i + 1 >= argc) return {};
       return argv[++i];
     };
-    if (key == "--port") {
+    if (key == "--offline") {
+      opt.offline = true;
+    } else if (key == "--port") {
       auto v = need_value(key);
       if (v.empty()) return std::nullopt;
       opt.port = std::atoi(v.c_str());
@@ -352,7 +356,7 @@ inline const std::vector<RouteInfo>& Routes() {
   static const std::vector<RouteInfo> routes = {
       {"/health", "GET"},         {"/mcp", "POST"},      {"/status", "POST"},   {"/catalog/search", "POST"},
       {"/catalog/describe", "POST"}, {"/read", "POST"},  {"/invoke", "POST"},
-      {"/task/stop", "POST"},     {"/config/read", "POST"},
+      {"/queue/run", "POST"}, {"/task/history", "POST"}, {"/task/stop", "POST"},     {"/config/read", "POST"},
       {"/config/update", "POST"},
       {"/capabilities/search", "POST"}, {"/capabilities/describe", "POST"}, {"/host/inspect", "POST"},
       {"/host/prepare", "POST"}, {"/host/invoke", "POST"}, {"/host/set", "POST"},
@@ -621,13 +625,16 @@ inline std::wstring ResolveLabel(const CatalogFetch& c, const std::wstring& labe
   return label;
 }
 
-// 该任务可写的选项键：global_option + 匹配资源的 option + 匹配控制器的 option + 任务自身。
+inline bool OptionAppliesTo(json::JsonObject const& def, const std::wstring& controller_name,
+                            const std::wstring& resource_name);
+
+// 实例条目只持有任务、控制器、资源及其子选项。全局选项属于另一份配置。
 inline std::set<std::wstring> ReachableOptionKeys(const CatalogFetch& c, const TaskDecl& task,
                                                   const std::wstring& controller_name,
                                                   const std::wstring& resource_name) {
   std::set<std::wstring> keys;
   if (!c.ok || !task.found) return keys;
-  for (auto&& k : StringArray(c.iface, L"global_option")) keys.insert(k);
+  if (!OptionAppliesTo(task.raw, controller_name, resource_name)) return keys;
   json::JsonArray resources;
   if (TryGetArray(c.iface, L"resource", resources)) {
     for (auto&& v : resources) {
@@ -651,6 +658,21 @@ inline std::set<std::wstring> ReachableOptionKeys(const CatalogFetch& c, const T
     }
   }
   for (auto&& k : task.option_keys) keys.insert(k);
+  std::vector<std::wstring> pending(keys.begin(), keys.end());
+  while (!pending.empty()) {
+    auto key = std::move(pending.back());
+    pending.pop_back();
+    json::JsonObject def;
+    json::JsonArray cases;
+    if (!GetOptionDef(c, key, def) || !OptionAppliesTo(def, controller_name, resource_name) ||
+        !TryGetArray(def, L"cases", cases)) continue;
+    for (auto&& value : cases) {
+      if (value.ValueType() != json::JsonValueType::Object ||
+          !OptionAppliesTo(value.GetObject(), controller_name, resource_name)) continue;
+      for (auto&& child : StringArray(value.GetObject(), L"option"))
+        if (keys.insert(child).second) pending.push_back(child);
+    }
+  }
   return keys;
 }
 
@@ -757,7 +779,7 @@ inline OptionCheck CheckCheckboxValue(json::JsonObject const& def, json::JsonObj
     return out;
   }
   auto arr = value.Lookup(L"caseNames").GetArray();
-  if (arr.Size() > 64) {
+  if (arr.Size() > 1024) {
     out.code = "invalid_option_value";
     out.message = "caseNames 数量超出上限";
     return out;
@@ -878,9 +900,9 @@ inline OptionCheck CheckInputValue(json::JsonObject const& def, json::JsonObject
     return out;
   }
   auto values = value.Lookup(L"values").GetObject();
-  if (values.Size() > 64) {
+  if (values.Size() == 0 || values.Size() > 64) {
     out.code = "invalid_option_value";
-    out.message = "values 键数超出上限";
+    out.message = "请提供 1 到 64 个输入字段。";
     return out;
   }
   json::JsonObject norm_values;
@@ -1482,10 +1504,16 @@ inline OverrideFlow CollectOptionOverrides(const CatalogFetch& catalog,
         const std::wstring primary = parts.empty() ? L"" : parts.back();
         const std::wstring modifier1 = parts.size() >= 2 ? parts.front() : L"";
         const std::wstring modifier2 = parts.size() >= 3 ? parts[1] : L"";
+        const auto key = ToUtf8(name);
         const std::pair<std::string, std::wstring> slots[] = {
-            {"{" + ToUtf8(name) + "}", primary}, {"{" + ToUtf8(name) + ".primary}", primary},
-            {"{" + ToUtf8(name) + ".modifier1}", modifier1}, {"{" + ToUtf8(name) + ".modifier2}", modifier2}};
+            {"{" + key + "}.primary", primary}, {"{" + key + ".primary}", primary},
+            {"{" + key + "}.modifier1", modifier1}, {"{" + key + ".modifier1}", modifier1},
+            {"{" + key + "}.modifier2", modifier2}, {"{" + key + ".modifier2}", modifier2},
+            {"{" + key + "}", primary}};
         for (const auto& slot : slots) {
+          if (override_str.find(slot.first) == std::string::npos) continue;
+          if (slot.second.empty() && slot.first != "{" + key + "}")
+            return OverrideFail("invalid_option_value", "保存的热键缺少声明中引用的按键。");
           auto code = slot.second.empty() ? std::optional<int>{0} : maaend_hotkeys::Code(slot.second, keymap);
           if (!code) return OverrideFail("invalid_option_value", "热键在当前控制器类型下无对应键码，本次未提交");
           const auto number = std::to_string(*code);
@@ -1507,6 +1535,8 @@ inline OverrideFlow CollectOptionOverrides(const CatalogFetch& catalog,
       std::string quoted = "\"" + placeholder + "\"";
       std::string quoted_repl, bare_repl;
       if (pipeline_type == L"int") {
+        if (!raw.empty() && !std::regex_match(raw, std::wregex(L"-?\\d+")))
+          return OverrideFail("invalid_option_value", "已保存的输入不符合声明的整数类型。");
         quoted_repl = bare_repl = raw.empty() ? "0" : ToUtf8(raw);
       } else if (pipeline_type == L"bool") {
         std::wstring low = Lower(raw);
@@ -1739,7 +1769,7 @@ inline json::JsonObject BuildPiEnvs(const CatalogFetch& c, const std::wstring& c
                                     const std::wstring& resource_name, const std::wstring& lang,
                                     const std::wstring& maafw_version) {
   json::JsonObject envs;
-  InsertStrUtf8(envs, L"PI_INTERFACE_VERSION", "v2.11.0");
+  InsertStrUtf8(envs, L"PI_INTERFACE_VERSION", "v2.12.1");
   InsertStrUtf8(envs, L"PI_CLIENT_NAME", "MXU");
   if (!lang.empty()) InsertStr(envs, L"PI_CLIENT_LANGUAGE", lang);
   if (!c.project_version.empty()) InsertStr(envs, L"PI_VERSION", c.project_version);
@@ -1867,7 +1897,7 @@ inline bool ChangesWithinScope(json::JsonObject const& base, json::JsonObject co
       reason = "selected-tasks-missing";
       return false;
     }
-    if (bt.Size() != nt.Size()) {
+    if (bt.Size() != nt.Size() || (!rec.new_order.empty() && rec.new_order.size() != nt.Size())) {
       reason = "selected-task-count-changed";
       return false;
     }
@@ -1884,6 +1914,7 @@ inline bool ChangesWithinScope(json::JsonObject const& base, json::JsonObject co
       }
       base_tasks[tid] = v.GetObject();
     }
+    size_t position = 0;
     for (auto&& v : nt) {
       if (v.ValueType() != json::JsonValueType::Object) {
         reason = "selected-task-not-object";
@@ -1894,6 +1925,14 @@ inline bool ChangesWithinScope(json::JsonObject const& base, json::JsonObject co
         reason = "selected-task-id-missing";
         return false;
       }
+      const auto expected_id = rec.new_order.empty()
+          ? std::wstring(bt.GetAt(static_cast<unsigned>(position)).GetObject().GetNamedString(L"id"))
+          : rec.new_order.at(position);
+      if (tid != expected_id) {
+        reason = "unexpected-task-order";
+        return false;
+      }
+      ++position;
       next_tasks[tid] = v.GetObject();
     }
     if (base_tasks.size() != next_tasks.size() ||
@@ -1912,6 +1951,13 @@ inline bool ChangesWithinScope(json::JsonObject const& base, json::JsonObject co
       auto opt_it = rec.option_values.find(tid);
       const std::map<std::wstring, json::JsonObject>* touched_opts =
           opt_it != rec.option_values.end() ? &opt_it->second : nullptr;
+      if (enabled_touched) {
+        bool value;
+        if (!TryGetBool(next_task, L"enabled", value) || value != rec.enabled.at(tid)) {
+          reason = "unexpected-enabled-flag";
+          return false;
+        }
+      }
       if (base_task.Size() != next_task.Size()) {
         reason = "selected-task-keys-changed";
         return false;
@@ -1933,7 +1979,15 @@ inline bool ChangesWithinScope(json::JsonObject const& base, json::JsonObject co
           reason = "option-values-missing";
           return false;
         }
-        if (base_opts.Size() != next_opts.Size()) {
+        unsigned expected_count = base_opts.Size();
+        for (const auto& [name, expected] : *touched_opts) {
+          if (!base_opts.HasKey(name)) ++expected_count;
+          if (!next_opts.HasKey(name) || !DeepEqual(next_opts.Lookup(name), expected)) {
+            reason = "option-value-not-as-requested";
+            return false;
+          }
+        }
+        if (expected_count != next_opts.Size()) {
           reason = "option-values-key-set-changed";
           return false;
         }
@@ -1942,14 +1996,8 @@ inline bool ChangesWithinScope(json::JsonObject const& base, json::JsonObject co
             reason = "option-values-key-set-changed";
             return false;
           }
-          bool this_key_touched = touched_opts->count(std::wstring(okv.Key())) > 0;
-          if (this_key_touched) {
-            const json::JsonObject& expected = touched_opts->at(std::wstring(okv.Key()));
-            if (!DeepEqual(next_opts.Lookup(std::wstring(okv.Key())), expected)) {
-              reason = "option-value-not-as-requested";
-              return false;
-            }
-          } else if (!DeepEqual(okv.Value(), next_opts.Lookup(std::wstring(okv.Key())))) {
+          if (!touched_opts->count(std::wstring(okv.Key())) &&
+              !DeepEqual(okv.Value(), next_opts.Lookup(okv.Key()))) {
             reason = "untouched-option-value-changed";
             return false;
           }
@@ -1977,10 +2025,10 @@ inline json::JsonObject HandleHealth(BridgeContext& ctx, const json::JsonObject&
 inline void AppendInstanceSummary(json::JsonObject& out, const std::wstring& id,
                                   json::JsonObject const& inst) {
   json::JsonObject item;
-  InsertBool(item, L"connected", InstanceBool(inst, L"connected"));
-  InsertBool(item, L"resource_loaded", InstanceBool(inst, L"resource_loaded"));
-  InsertBool(item, L"tasker_inited", InstanceBool(inst, L"tasker_inited"));
-  InsertBool(item, L"is_running", InstanceBool(inst, L"is_running"));
+  for (auto field : {L"connected", L"resource_loaded", L"tasker_inited", L"is_running"}) {
+    bool value;
+    if (TryGetBool(inst, field, value)) InsertBool(item, field, value);
+  }
   if (inst.HasKey(L"task_run_state") &&
       inst.Lookup(L"task_run_state").ValueType() == json::JsonValueType::Object) {
     item.Insert(L"task_run_state", inst.Lookup(L"task_run_state"));
@@ -1990,13 +2038,42 @@ inline void AppendInstanceSummary(json::JsonObject& out, const std::wstring& id,
 
 inline json::JsonObject HandleStatus(BridgeContext& ctx, const json::JsonObject&) {
   json::JsonObject out = MakeOk();
+  InsertBool(out, L"offline", ctx.options->offline);
+  // catalog
+  CatalogFetch catalog = FetchCatalog(ctx);
+  if (catalog.ok) {
+    json::JsonObject cat;
+    InsertStrUtf8(cat, L"catalogHash", catalog.hash);
+    InsertStr(cat, L"projectName", catalog.project_name);
+    InsertStr(cat, L"projectVersion", catalog.project_version);
+    json::JsonArray tasks;
+    if (TryGetArray(catalog.iface, L"task", tasks)) InsertInt(cat, L"taskCount", tasks.Size());
+    json::JsonObject opts;
+    if (TryGetObject(catalog.iface, L"option", opts)) InsertInt(cat, L"optionCount", opts.Size());
+    out.Insert(L"catalog", cat);
+    if (ctx.options->offline) {
+      json::JsonObject offline;
+      InsertBool(offline, L"reachable", false);
+      out.Insert(L"upstream", offline);
+      InsertStrUtf8(out, L"note", "正在查阅本地发布包。要查询实例或执行任务，请连接已启动的 MaaEnd。");
+      return out;
+    }
+  } else {
+    json::JsonObject cat_error = catalog.error;
+    if (cat_error.HasKey(L"error")) {
+      out.Insert(L"catalogError", cat_error.Lookup(L"error"));
+    }
+  }
   // heartbeat
   HttpExchange hb;
   hb.method = "GET";
   hb.path = "/api/heartbeat";
   UpstreamOutcome hr = Upstream(ctx, hb);
   json::JsonObject upstream;
-  InsertBool(upstream, L"reachable", hr.http_ok());
+  json::JsonObject heartbeat;
+  bool alive = false;
+  InsertBool(upstream, L"reachable", catalog.ok && hr.http_ok() &&
+             ParseJsonObject(hr.body, heartbeat) && TryGetBool(heartbeat, L"ok", alive) && alive);
   if (hr.network_error) InsertStrUtf8(upstream, L"networkReason", hr.network_reason);
   upstream.Insert(L"detail", [&] {
     json::JsonObject d;
@@ -2005,6 +2082,7 @@ inline json::JsonObject HandleStatus(BridgeContext& ctx, const json::JsonObject&
     return d;
   }());
   out.Insert(L"upstream", upstream);
+  if (!catalog.ok) return out;
   // maa initialized
   HttpExchange init;
   init.method = "GET";
@@ -2031,29 +2109,12 @@ inline json::JsonObject HandleStatus(BridgeContext& ctx, const json::JsonObject&
     }
     out.Insert(L"instances", instances);
   }
-  // catalog
-  CatalogFetch catalog = FetchCatalog(ctx);
-  if (catalog.ok) {
-    json::JsonObject cat;
-    InsertStrUtf8(cat, L"catalogHash", catalog.hash);
-    InsertStr(cat, L"projectName", catalog.project_name);
-    InsertStr(cat, L"projectVersion", catalog.project_version);
-    json::JsonArray tasks;
-    if (TryGetArray(catalog.iface, L"task", tasks)) InsertInt(cat, L"taskCount", tasks.Size());
-    json::JsonObject opts;
-    if (TryGetObject(catalog.iface, L"option", opts)) InsertInt(cat, L"optionCount", opts.Size());
-    out.Insert(L"catalog", cat);
-  } else {
-    json::JsonObject cat_error = catalog.error;
-    if (cat_error.HasKey(L"error")) {
-      out.Insert(L"catalogError", cat_error.Lookup(L"error"));
-    }
-  }
   // snapshot 能力（决定配置写是否可用）
   SnapshotFetch snap = FetchSnapshot(ctx);
   json::JsonObject config_cap;
   if (snap.ok) {
     InsertBool(config_cap, L"snapshotSupported", true);
+    InsertBool(config_cap, L"versionedWriteAllowed", true);
     InsertStr(config_cap, L"revision", snap.revision);
   } else if (snap.missing) {
     InsertBool(config_cap, L"snapshotSupported", false);
@@ -2063,23 +2124,46 @@ inline json::JsonObject HandleStatus(BridgeContext& ctx, const json::JsonObject&
   return out;
 }
 
+struct CatalogPage {
+  unsigned offset = 0;
+  unsigned limit = 20;
+  std::wstring kind;
+
+  bool Parse(const json::JsonObject& args, unsigned default_limit, unsigned maximum = 50) {
+    limit = default_limit;
+    if (args.HasKey(L"kind") && (!TryGetString(args, L"kind", kind) ||
+        (kind != L"task" && kind != L"option"))) return false;
+    for (auto key : {L"offset", L"limit"}) {
+      if (!args.HasKey(key)) continue;
+      auto val = args.Lookup(key);
+      if (val.ValueType() != json::JsonValueType::Number) return false;
+      double n = val.GetNumber();
+      if (!std::isfinite(n) || std::floor(n) != n || n < 0 || n > 1000000) return false;
+      if (std::wstring_view(key) == L"limit") limit = static_cast<unsigned>(n);
+      else offset = static_cast<unsigned>(n);
+    }
+    return limit > 0 && limit <= maximum;
+  }
+
+  void Describe(json::JsonObject& out, unsigned total, unsigned count) const {
+    InsertInt(out, L"total", total);
+    InsertInt(out, L"offset", offset);
+    if (offset + count < total) InsertInt(out, L"nextOffset", offset + count);
+  }
+};
+
 inline json::JsonObject HandleCatalogSearch(BridgeContext& ctx, const json::JsonObject& args) {
   std::wstring query;
-  if (!TryGetString(args, L"query", query) || query.empty()) {
-    return MakeError("invalid_request", "缺少 query");
-  }
-  int limit = 20;
-  if (args.HasKey(L"limit") && args.Lookup(L"limit").ValueType() == json::JsonValueType::Number) {
-    limit = (int)args.Lookup(L"limit").GetNumber();
-    if (limit < 1 || limit > 50) return MakeError("invalid_request", "limit 取值 1..50");
-  }
+  CatalogPage page;
+  if (!TryGetString(args, L"query", query) || query.size() > 200 || !page.Parse(args, 20))
+    return MakeError("invalid_request", "请提供查询词或空字符串，检查对象类型和分页范围。");
   CatalogFetch catalog = FetchCatalog(ctx);
   if (!catalog.ok) return catalog.error;
   std::wstring needle = Lower(query);
   json::JsonArray matches;
-  int total = 0;
+  unsigned total = 0;
   json::JsonArray tasks;
-  if (TryGetArray(catalog.iface, L"task", tasks)) {
+  if (page.kind != L"option" && TryGetArray(catalog.iface, L"task", tasks)) {
     for (auto&& v : tasks) {
       if (v.ValueType() != json::JsonValueType::Object) continue;
       auto t = v.GetObject();
@@ -2094,8 +2178,7 @@ inline json::JsonObject HandleCatalogSearch(BridgeContext& ctx, const json::Json
       std::wstring hay = Lower(name + L" " + entry + L" " + label + L" " + resolved + L" " +
                                desc + L" " + resolved_desc);
       if (hay.find(needle) == std::wstring::npos) continue;
-      ++total;
-      if ((int)matches.Size() >= limit) continue;
+      if (total++ < page.offset || matches.Size() >= page.limit) continue;
       json::JsonObject m;
       InsertStrUtf8(m, L"kind", "task");
       InsertStr(m, L"name", name);
@@ -2105,7 +2188,7 @@ inline json::JsonObject HandleCatalogSearch(BridgeContext& ctx, const json::Json
     }
   }
   json::JsonObject opts;
-  if (TryGetObject(catalog.iface, L"option", opts)) {
+  if (page.kind != L"task" && TryGetObject(catalog.iface, L"option", opts)) {
     for (auto&& kv : opts) {
       auto def = kv.Value();
       if (def.ValueType() != json::JsonValueType::Object) continue;
@@ -2113,12 +2196,12 @@ inline json::JsonObject HandleCatalogSearch(BridgeContext& ctx, const json::Json
       std::wstring label;
       TryGetString(d, L"label", label);
       std::wstring resolved = ResolveLabel(catalog, label);
-      std::wstring type;
-      TryGetString(d, L"type", type);
-      std::wstring hay = Lower(std::wstring(kv.Key()) + L" " + label + L" " + resolved + L" " + type);
+      auto type = EffectiveOptionType(d);
+      std::wstring desc;
+      TryGetString(d, L"description", desc);
+      std::wstring hay = Lower(std::wstring(kv.Key()) + L" " + label + L" " + resolved + L" " + type + L" " + ResolveLabel(catalog, desc));
       if (hay.find(needle) == std::wstring::npos) continue;
-      ++total;
-      if ((int)matches.Size() >= limit) continue;
+      if (total++ < page.offset || matches.Size() >= page.limit) continue;
       json::JsonObject m;
       InsertStrUtf8(m, L"kind", "option");
       InsertStr(m, L"key", std::wstring(kv.Key()));
@@ -2129,25 +2212,31 @@ inline json::JsonObject HandleCatalogSearch(BridgeContext& ctx, const json::Json
   }
   json::JsonObject out = MakeOk();
   InsertStrUtf8(out, L"catalogHash", catalog.hash);
-  InsertInt(out, L"total", total);
+  page.Describe(out, total, matches.Size());
+  InsertBool(out, L"offline", ctx.options->offline);
   out.Insert(L"matches", matches);
   return out;
 }
 
 inline json::JsonObject DescribeOption(const CatalogFetch& catalog, const std::wstring& key,
-                                       json::JsonObject const& def) {
+                                       json::JsonObject const& def, const CatalogPage& page) {
   json::JsonObject out = MakeOk();
   InsertStrUtf8(out, L"kind", "option");
   InsertStr(out, L"key", key);
-  std::wstring type, label;
-  TryGetString(def, L"type", type);
+  auto type = EffectiveOptionType(def);
+  std::wstring label, description;
   TryGetString(def, L"label", label);
   InsertStr(out, L"type", type);
   InsertStr(out, L"label", ResolveLabel(catalog, label));
+  if (TryGetString(def, L"description", description))
+    InsertStr(out, L"description", ResolveLabel(catalog, description));
+  for (auto key_name : {L"default_case", L"min_count", L"max_count", L"controller", L"resource"})
+    if (def.HasKey(key_name)) out.Insert(key_name, def.Lookup(key_name));
   json::JsonArray cases;
   if (TryGetArray(def, L"cases", cases)) {
     json::JsonArray case_list;
-    for (auto&& v : cases) {
+    for (unsigned i = page.offset; i < cases.Size() && i < page.offset + page.limit; ++i) {
+      auto v = cases.GetAt(i);
       if (v.ValueType() != json::JsonValueType::Object) continue;
       auto c = v.GetObject();
       std::wstring name, clabel;
@@ -2156,21 +2245,26 @@ inline json::JsonObject DescribeOption(const CatalogFetch& catalog, const std::w
       json::JsonObject item;
       InsertStr(item, L"name", name);
       InsertStr(item, L"label", ResolveLabel(catalog, clabel));
+      json::JsonArray children;
+      if (TryGetArray(c, L"option", children)) item.Insert(L"options", children);
+      for (auto field : {L"controller", L"resource"})
+        if (c.HasKey(field)) item.Insert(field, c.Lookup(field));
       case_list.Append(item);
     }
     out.Insert(L"cases", case_list);
+    page.Describe(out, cases.Size(), case_list.Size());
   }
   json::JsonArray inputs;
-  if (TryGetArray(def, L"inputs", inputs)) {
+  const auto fields = type == L"hotkey" ? L"hotkeys" : L"inputs";
+  if (TryGetArray(def, fields, inputs)) {
     json::JsonArray input_list;
     for (auto&& v : inputs) {
       if (v.ValueType() != json::JsonValueType::Object) continue;
       auto f = v.GetObject();
-      std::wstring name, flabel, defv, pt, it;
+      std::wstring name, flabel, pt, it;
       bool password = false;
       TryGetString(f, L"name", name);
       TryGetString(f, L"label", flabel);
-      TryGetString(f, L"default", defv);
       TryGetString(f, L"pipeline_type", pt);
       TryGetString(f, L"input_type", it);
       TryGetBool(f, L"password", password);
@@ -2180,9 +2274,13 @@ inline json::JsonObject DescribeOption(const CatalogFetch& catalog, const std::w
       InsertStr(item, L"pipeline_type", pt);
       InsertStr(item, L"input_type", it);
       InsertBool(item, L"password", password);
+      if (!password && it != L"file" && it != L"directory") {
+        if (f.HasKey(L"default")) item.Insert(L"default", f.Lookup(L"default"));
+        if (f.HasKey(L"verify")) item.Insert(L"verify", f.Lookup(L"verify"));
+      }
       input_list.Append(item);
     }
-    out.Insert(L"inputs", input_list);
+    out.Insert(fields, input_list);
   }
   // 哪些任务引用了该选项
   json::JsonArray used_by;
@@ -2205,15 +2303,23 @@ inline json::JsonObject DescribeOption(const CatalogFetch& catalog, const std::w
 
 inline json::JsonObject HandleCatalogDescribe(BridgeContext& ctx, const json::JsonObject& args) {
   std::wstring name;
-  if (!TryGetString(args, L"name", name) || name.empty()) {
-    return MakeError("invalid_request", "缺少 name");
+  CatalogPage page;
+  if (!TryGetString(args, L"name", name) || name.empty() || !page.Parse(args, 30)) {
+    return MakeError("invalid_request", "请指定名称并检查对象类型和分页范围。");
   }
   CatalogFetch catalog = FetchCatalog(ctx);
   if (!catalog.ok) return catalog.error;
   TaskDecl task = FindTask(catalog, name);
-  if (task.found) {
+  json::JsonObject def;
+  const bool option_found = GetOptionDef(catalog, name, def);
+  if (page.kind.empty() && task.found && option_found)
+    return MakeError("ambiguous_name", "任务和选项重名，请指定 kind 为 task 或 option。");
+  if (task.found && page.kind != L"option") {
     json::JsonObject out = MakeOk();
     InsertStrUtf8(out, L"kind", "task");
+    InsertBool(out, L"offline", ctx.options->offline);
+    for (auto field : {L"controller", L"resource"})
+      if (task.raw.HasKey(field)) out.Insert(field, task.raw.Lookup(field));
     InsertStr(out, L"name", task.name);
     InsertStr(out, L"entry", task.entry);
     InsertStr(out, L"label", ResolveLabel(catalog, task.label));
@@ -2225,8 +2331,8 @@ inline json::JsonObject HandleCatalogDescribe(BridgeContext& ctx, const json::Js
     for (auto& key : task.option_keys) {
       json::JsonObject def;
       if (GetOptionDef(catalog, key, def)) {
-        std::wstring type, label;
-        TryGetString(def, L"type", type);
+        auto type = EffectiveOptionType(def);
+        std::wstring label;
         TryGetString(def, L"label", label);
         json::JsonObject item;
         InsertStr(item, L"key", key);
@@ -2239,8 +2345,11 @@ inline json::JsonObject HandleCatalogDescribe(BridgeContext& ctx, const json::Js
     InsertStrUtf8(out, L"catalogHash", catalog.hash);
     return out;
   }
-  json::JsonObject def;
-  if (GetOptionDef(catalog, name, def)) return DescribeOption(catalog, name, def);
+  if (option_found && page.kind != L"task") {
+    auto out = DescribeOption(catalog, name, def, page);
+    InsertBool(out, L"offline", ctx.options->offline);
+    return out;
+  }
   return MakeError("not_found", "目录中没有该任务或选项");
 }
 
@@ -2249,7 +2358,9 @@ inline json::JsonObject HandleRead(BridgeContext& ctx, const json::JsonObject& a
   if (!state.ok) return state.error;
   json::JsonObject out = MakeOk();
   std::wstring instance_id;
-  bool filtered = TryGetString(args, L"instanceId", instance_id) && !instance_id.empty();
+  bool filtered = args.HasKey(L"instanceId");
+  if (filtered && (!TryGetString(args, L"instanceId", instance_id) || !ValidInstanceId(ToUtf8(instance_id))))
+    return MakeError("invalid_request", "实例 ID 无效。");
   if (filtered) {
     json::JsonObject inst;
     if (!InstanceExists(state, winrt::to_string(instance_id), inst)) {
@@ -2285,32 +2396,95 @@ inline json::JsonObject HandleRead(BridgeContext& ctx, const json::JsonObject& a
   return out;
 }
 
-inline json::JsonObject HandleInvoke(BridgeContext& ctx, const json::JsonObject& args) {
-  // 1) 参数白名单：不接受任何执行参数（pipeline/agent/命令一律由桥按声明生成）
-  static const std::set<std::wstring> kAllowedKeys = {L"instanceId", L"taskName",
-                                                      L"catalogHash", L"selectedTaskId"};
-  for (auto&& kv : args) {
-    if (!kAllowedKeys.count(std::wstring(kv.Key()))) {
-      return MakeError("invalid_request", "请求包含未支持的字段；任务参数只来自已保存配置");
+inline json::JsonObject HandleTaskHistory(BridgeContext& ctx, const json::JsonObject& args) {
+  std::wstring id;
+  CatalogPage page;
+  if (!TryGetString(args, L"instanceId", id) || !ValidInstanceId(ToUtf8(id)) ||
+      !page.Parse(args, 3, 10) || !page.kind.empty())
+    return MakeError("invalid_request", "请检查实例 ID 和历史分页范围。");
+  auto catalog = FetchCatalog(ctx);
+  if (!catalog.ok) return catalog.error;
+  auto r = Upstream(ctx, HttpExchange{"GET", "/api/history/" + ToUtf8(id), {}});
+  if (!r.http_ok()) return UpstreamFailure(r, "GET history");
+  json::JsonArray records, summaries;
+  if (!json::JsonArray::TryParse(ToH(r.body), records))
+    return MakeError("bad_history_response", "当前 MaaEnd 没有返回运行历史列表。");
+  // MXU 将新记录追加到尾部。只返回运行摘要，排除日志、HTML 和其他扩展字段。
+  for (unsigned index = page.offset; index < records.Size() && summaries.Size() < page.limit; ++index) {
+    const auto entry = records.GetAt(records.Size() - index - 1);
+    if (entry.ValueType() != json::JsonValueType::Object)
+      return MakeError("bad_history_response", "运行历史条目无法识别。");
+    auto record = entry.GetObject();
+    json::JsonObject summary;
+    for (auto key : {L"id", L"startedAt", L"endedAt", L"result"}) {
+      std::wstring value;
+      if (TryGetString(record, key, value)) InsertStr(summary, key, value);
     }
+    json::JsonArray tasks, items;
+    if (TryGetArray(record, L"tasks", tasks)) {
+      for (auto&& value : tasks) {
+        if (value.ValueType() != json::JsonValueType::Object) continue;
+        auto task = value.GetObject();
+        json::JsonObject item;
+        if (task.HasKey(L"maaTaskId") && task.Lookup(L"maaTaskId").ValueType() == json::JsonValueType::Number)
+          item.Insert(L"maaTaskId", task.Lookup(L"maaTaskId"));
+        for (auto key : {L"name", L"status"}) {
+          std::wstring text;
+          if (TryGetString(task, key, text)) InsertStr(item, key, text);
+        }
+        items.Append(item);
+      }
+    }
+    summary.Insert(L"tasks", items);
+    summaries.Append(summary);
   }
-  std::wstring instance_id_w, task_name, catalog_hash_w, selected_task_id;
-  if (!TryGetString(args, L"instanceId", instance_id_w) || instance_id_w.empty() ||
-      !TryGetString(args, L"taskName", task_name) || task_name.empty() ||
-      !TryGetString(args, L"catalogHash", catalog_hash_w)) {
-    return MakeError("invalid_request", "缺少 instanceId/taskName/catalogHash");
+  auto out = MakeOk();
+  InsertStr(out, L"instanceId", id);
+  page.Describe(out, records.Size(), summaries.Size());
+  out.Insert(L"records", summaries);
+  return out;
+}
+
+inline json::JsonObject HandleInvoke(BridgeContext& ctx, const json::JsonObject& args,
+                                     bool queue = false) {
+  // 单项按任务名或明确的条目 ID 定位；队列绑定同一份完整配置修订。
+  static const std::set<std::wstring> single_keys = {L"instanceId", L"taskName",
+                                                     L"catalogHash", L"selectedTaskId"};
+  static const std::set<std::wstring> queue_keys = {L"instanceId", L"catalogHash",
+                                                    L"baseRevision", L"selectedTaskIds"};
+  for (auto&& kv : args) {
+    if (!(queue ? queue_keys : single_keys).count(std::wstring(kv.Key())))
+      return MakeError("invalid_request", "任务参数只来自已保存的配置。");
   }
-  TryGetString(args, L"selectedTaskId", selected_task_id);
-  std::string instance_id = winrt::to_string(instance_id_w);
-  std::string catalog_hash = winrt::to_string(catalog_hash_w);
-  if (!ValidInstanceId(instance_id)) return MakeError("invalid_request", "instanceId 非法");
-  if (!ValidCatalogHash(catalog_hash)) return MakeError("invalid_request", "catalogHash 非法");
-  if (!selected_task_id.empty() && !ValidInstanceId(winrt::to_string(selected_task_id))) {
-    return MakeError("invalid_request", "selectedTaskId 非法");
-  }
-  if (task_name.rfind(L"__MXU_", 0) == 0) {
-    return MakeError("unsupported_task",
-                     "该任务是 MaaEnd 界面内置特殊任务（由前端生成），桥只运行目录声明的任务");
+  std::wstring instance_id_w, task_name, catalog_hash_w, revision;
+  if (!TryGetString(args, L"instanceId", instance_id_w) ||
+      !TryGetString(args, L"catalogHash", catalog_hash_w))
+    return MakeError("invalid_request", "缺少 instanceId 或 catalogHash。");
+  std::string instance_id = ToUtf8(instance_id_w), catalog_hash = ToUtf8(catalog_hash_w);
+  if (!ValidInstanceId(instance_id) || !ValidCatalogHash(catalog_hash))
+    return MakeError("invalid_request", "请检查实例 ID 和目录版本。");
+
+  std::vector<std::wstring> requested;
+  if (queue) {
+    json::JsonArray ids;
+    if (!TryGetString(args, L"baseRevision", revision) || revision.empty() || revision.size() > 128 ||
+        !TryGetArray(args, L"selectedTaskIds", ids) || !ids.Size() || ids.Size() > 128)
+      return MakeError("invalid_request", "请提供配置修订号和 1 到 128 个已保存的任务条目 ID。");
+    std::set<std::wstring> unique;
+    for (auto&& value : ids) {
+      if (value.ValueType() != json::JsonValueType::String || !ValidInstanceId(ToUtf8(value.GetString())))
+        return MakeError("invalid_request", "队列中的任务条目 ID 无效。");
+      auto id = std::wstring(value.GetString());
+      if (!unique.insert(id).second) return MakeError("invalid_request", "同一条目不能重复提交。");
+      requested.push_back(id);
+    }
+  } else {
+    std::wstring id;
+    if (!TryGetString(args, L"taskName", task_name) || task_name.empty() ||
+        (args.HasKey(L"selectedTaskId") && (!TryGetString(args, L"selectedTaskId", id) ||
+                                           !ValidInstanceId(ToUtf8(id)))))
+      return MakeError("invalid_request", "请检查任务名称和条目 ID。");
+    requested.push_back(id);
   }
   // 2) 目录证据
   CatalogFetch catalog = FetchCatalog(ctx);
@@ -2323,13 +2497,10 @@ inline json::JsonObject HandleInvoke(BridgeContext& ctx, const json::JsonObject&
                                             json::JsonValue::CreateStringValue(ToH(catalog.hash)));
     return err;
   }
-  TaskDecl task = FindTask(catalog, task_name);
-  if (!task.found) {
-    return MakeError("unknown_task", "任务未在当前目录中声明，桥只运行已声明任务");
-  }
-  if (task.entry.empty()) {
-    return MakeError("structure_drift", "任务声明缺少 entry，桥拒绝运行");
-  }
+  if (!queue && task_name.rfind(L"__MXU_", 0) == 0)
+    return MakeError("unsupported_task", "此条目由 MaaEnd 界面处理，桥只运行目录声明的任务。");
+  if (!queue && !FindTask(catalog, task_name).found)
+    return MakeError("unknown_task", "任务未在当前目录中声明。");
   // 3) 实例就绪（实例由用户在界面准备，桥不创建、不初始化）
   StateFetch state = FetchState(ctx);
   if (!state.ok) return state.error;
@@ -2343,7 +2514,10 @@ inline json::JsonObject HandleInvoke(BridgeContext& ctx, const json::JsonObject&
     return MakeError("instance_not_ready",
                      "实例未同时满足 connected/resource_loaded/tasker_inited；请在 MaaEnd 界面完成连接与资源加载，桥不代做初始化。");
   }
-  if (InstanceBool(inst, L"is_running")) {
+  bool running;
+  if (!TryGetBool(inst, L"is_running", running))
+    return MakeError("structure_drift", "实例运行状态不明，请重新读取实例。");
+  if (running) {
     return MakeError("instance_busy", "实例正在运行任务，先停止或等待完成");
   }
   // 4) 配置快照：运行必须遵守已保存选项，无快照即拒绝
@@ -2355,6 +2529,8 @@ inline json::JsonObject HandleInvoke(BridgeContext& ctx, const json::JsonObject&
     }
     return snap.error;
   }
+  if (queue && snap.revision != revision)
+    return MakeError("revision_conflict", "队列配置已变化，请重新读取条目和顺序。");
   json::JsonArray config_instances;
   if (!TryGetArray(snap.config, L"instances", config_instances)) {
     return MakeError("structure_drift", "配置缺少 instances 数组");
@@ -2366,88 +2542,56 @@ inline json::JsonObject HandleInvoke(BridgeContext& ctx, const json::JsonObject&
   std::wstring controller_name, resource_name;
   TryGetString(*config_instance, L"controllerName", controller_name);
   TryGetString(*config_instance, L"resourceName", resource_name);
-  // 5) 任务对当前控制器/资源可用（GUI isTaskCompatible 口径）
-  if (!task.controllers.empty() &&
-      (controller_name.empty() ||
-       std::find(task.controllers.begin(), task.controllers.end(), controller_name) ==
-           task.controllers.end())) {
-    return MakeError("task_not_compatible", "任务声明不适用于该实例的当前控制器，桥拒绝运行");
-  }
-  if (!task.resources.empty() &&
-      (resource_name.empty() ||
-       std::find(task.resources.begin(), task.resources.end(), resource_name) ==
-           task.resources.end())) {
-    return MakeError("task_not_compatible", "任务声明不适用于该实例的当前资源，桥拒绝运行");
-  }
-  // 6) 定位 selectedTasks 中的既有条目：同名多条必须给 selectedTaskId，不默选第一条
-  json::JsonArray selected;
-  if (!TryGetArray(*config_instance, L"selectedTasks", selected)) {
-    return MakeError("structure_drift", "实例缺少 selectedTasks 数组");
-  }
-  json::JsonObject chosen;
-  std::wstring chosen_id;
-  if (!selected_task_id.empty()) {
-    for (auto&& v : selected) {
-      if (v.ValueType() != json::JsonValueType::Object) continue;
-      auto st = v.GetObject();
-      std::wstring id, tn;
-      if (TryGetString(st, L"id", id) && id == selected_task_id) {
-        if (!TryGetString(st, L"taskName", tn) || tn != task_name) {
-          return MakeError("invalid_request", "selectedTaskId 对应条目的任务名与 taskName 不一致");
-        }
-        chosen = st;
-        chosen_id = id;
-        break;
-      }
-    }
-    if (chosen_id.empty()) {
-      return MakeError("unknown_selected_task", "该实例任务列表中没有此 selectedTaskId");
-    }
-  } else {
-    int matches = 0;
-    for (auto&& v : selected) {
-      if (v.ValueType() != json::JsonValueType::Object) continue;
-      auto st = v.GetObject();
-      std::wstring id, tn;
-      if (TryGetString(st, L"taskName", tn) && tn == task_name && TryGetString(st, L"id", id)) {
-        ++matches;
-        chosen = st;
-        chosen_id = id;
-      }
-    }
-    if (matches == 0) {
-      return MakeError("task_not_selected",
-                       "该任务不在实例的任务列表中；请先在 MaaEnd 界面添加，或用 config.update 调整后重试");
-    }
-    if (matches > 1) {
-      return MakeError("ambiguous_task",
-                       "实例中有多个同名任务条目，请提供 selectedTaskId 精确指定要运行的条目");
-    }
-  }
-  bool enabled = true;
-  TryGetBool(chosen, L"enabled", enabled);
-  if (!enabled) {
-    return MakeError("task_disabled",
-                     "该任务条目处于停用状态；如需运行请先在 MaaEnd 界面启用或用 config.update 启用");
-  }
-  // 7) 按已保存选项生成 pipeline_override（GUI 同口径：全局→资源→控制器→任务）
+  // 先核实全部条目，再一次性提交给同一实例，不拆成多次运行。
+  json::JsonArray selected, task_list, bound_ids;
+  if (!TryGetArray(*config_instance, L"selectedTasks", selected))
+    return MakeError("structure_drift", "实例缺少 selectedTasks 数组。");
   json::JsonObject global_values;
   TryGetObject(snap.config, L"globalOptionValues", global_values);
-  PipelineGenResult gen = GenerateTaskPipelineOverride(catalog, task.raw, chosen,
-                                                       controller_name, resource_name,
-                                                       global_values);
-  if (!gen.ok) return MakeError(gen.code, gen.message);
-  // 8) Agent：仅当运行宿主的 interface 声明了 agent 才走 /tasks/start（GUI 同款
-  // 启动路径）；agent_configs/pi_envs 全部来自实时声明与后端状态，模型不提供。
+  for (const auto& requested_id : requested) {
+    json::JsonObject chosen;
+    std::wstring chosen_id, name;
+    for (auto&& value : selected) {
+      if (value.ValueType() != json::JsonValueType::Object) continue;
+      auto st = value.GetObject();
+      std::wstring id, task;
+      if (!TryGetString(st, L"id", id) || !TryGetString(st, L"taskName", task)) continue;
+      if (requested_id.empty() ? task != task_name : id != requested_id) continue;
+      if (!chosen_id.empty())
+        return MakeError("ambiguous_task", "任务条目不唯一，请核对配置并指定唯一的条目 ID。");
+      if (!ValidInstanceId(ToUtf8(id))) return MakeError("structure_drift", "配置中条目 ID 无效。");
+      if (!queue && task != task_name)
+        return MakeError("invalid_request", "条目 ID 与任务名不一致。");
+      chosen = st;
+      chosen_id = id;
+      name = task;
+    }
+    if (chosen_id.empty())
+      return MakeError(requested_id.empty() ? "task_not_selected" : "unknown_selected_task",
+                       "实例中没有该条目，请重新读取任务列表，或先在 MaaEnd 中添加。");
+    if (name.rfind(L"__MXU_", 0) == 0)
+      return MakeError("unsupported_task", "此条目由 MaaEnd 界面处理，桥只运行目录声明的任务。");
+    auto task = FindTask(catalog, name);
+    if (!task.found || task.entry.empty())
+      return MakeError("unknown_task", "当前目录缺少该任务的执行入口。");
+    if (!OptionAppliesTo(task.raw, controller_name, resource_name))
+      return MakeError("task_not_compatible", "任务与实例的控制器或资源不匹配。");
+    bool enabled = true;
+    if (chosen.HasKey(L"enabled") && (!TryGetBool(chosen, L"enabled", enabled) || !enabled))
+      return MakeError("task_disabled", "所选条目未启用，未提交任务。");
+    auto gen = GenerateTaskPipelineOverride(catalog, task.raw, chosen, controller_name,
+                                             resource_name, global_values);
+    if (!gen.ok) return MakeError(gen.code, gen.message);
+    json::JsonObject config;
+    InsertStr(config, L"entry", task.entry);
+    InsertStrUtf8(config, L"pipeline_override", gen.pipeline);
+    InsertStr(config, L"selected_task_id", chosen_id);
+    InsertStr(config, L"task_name", name);
+    task_list.Append(config);
+    bound_ids.Append(json::JsonValue::CreateStringValue(chosen_id));
+  }
   AgentPlan plan = ResolveAgentPlan(catalog);
   if (!plan.ok) return MakeError(plan.code, plan.message);
-  json::JsonObject task_config;
-  InsertStr(task_config, L"entry", task.entry);
-  InsertStrUtf8(task_config, L"pipeline_override", gen.pipeline);
-  if (!chosen_id.empty()) InsertStr(task_config, L"selected_task_id", chosen_id);
-  InsertStr(task_config, L"task_name", task_name);
-  json::JsonArray task_list;
-  task_list.Append(task_config);
   HttpExchange ex;
   ex.method = "POST";
   if (plan.use_start) {
@@ -2472,10 +2616,10 @@ inline json::JsonObject HandleInvoke(BridgeContext& ctx, const json::JsonObject&
     ex.body = ToUtf8(task_list.Stringify());
   }
   UpstreamOutcome r = Upstream(ctx, ex);
-  if (r.network_error) {
+  if (r.network_error || r.status >= 500) {
     json::JsonObject err = MakeError(
         "outcome_unknown",
-        "任务提交请求超时或响应丢失，结果未知。不要重试提交；用 maaend.http.read 查询实例状态。");
+        "任务提交超时、响应丢失或服务端出错，结果未知。不要重试提交；用 maaend.http.read 查询实例状态。");
     InsertBool(err.Lookup(L"error").GetObject(), L"retriable", false);
     return err;
   }
@@ -2486,8 +2630,11 @@ inline json::JsonObject HandleInvoke(BridgeContext& ctx, const json::JsonObject&
   bool receipt_valid = ParseJsonObject(r.body, root) && TryGetArray(root, L"taskIds", task_ids) &&
                        task_ids.Size() == task_list.Size();
   if (receipt_valid) {
+    std::set<double> received;
     for (auto&& v : task_ids) {
-      if (v.ValueType() != json::JsonValueType::Number) {
+      if (v.ValueType() != json::JsonValueType::Number || v.GetNumber() <= 0 ||
+          v.GetNumber() > 9007199254740991.0 || std::floor(v.GetNumber()) != v.GetNumber() ||
+          !received.insert(v.GetNumber()).second) {
         receipt_valid = false;
         break;
       }
@@ -2508,9 +2655,14 @@ inline json::JsonObject HandleInvoke(BridgeContext& ctx, const json::JsonObject&
   InsertStrUtf8(verification, L"scope", "submission");
   out.Insert(L"verification", verification);
   out.Insert(L"taskIds", task_ids);
-  InsertStr(out, L"taskName", task_name);
   InsertStrUtf8(out, L"instanceId", instance_id);
-  if (!chosen_id.empty()) InsertStr(out, L"selectedTaskId", chosen_id);
+  if (queue) {
+    out.Insert(L"selectedTaskIds", bound_ids);
+    InsertStr(out, L"revision", snap.revision);
+  } else {
+    InsertStr(out, L"taskName", task_name);
+    out.Insert(L"selectedTaskId", bound_ids.GetAt(0));
+  }
   InsertBool(out, L"agentStarted", plan.use_start);
   InsertStrUtf8(out, L"note",
                 "接纳不等于业务成功；请用 maaend.http.read 查看 task_run_state 与 is_running 判断真实结果。"
@@ -2525,6 +2677,8 @@ inline json::JsonObject HandleTaskStop(BridgeContext& ctx, const json::JsonObjec
   }
   std::string instance_id = winrt::to_string(instance_id_w);
   if (!ValidInstanceId(instance_id)) return MakeError("invalid_request", "instanceId 非法");
+  auto catalog = FetchCatalog(ctx);
+  if (!catalog.ok) return catalog.error;
   StateFetch pre = FetchState(ctx);
   if (!pre.ok) return pre.error;
   json::JsonObject inst;
@@ -2536,14 +2690,18 @@ inline json::JsonObject HandleTaskStop(BridgeContext& ctx, const json::JsonObjec
   ex.path = "/api/maa/instances/" + instance_id + "/tasks/stop";
   ex.body = "{}";
   UpstreamOutcome r = Upstream(ctx, ex);
-  if (r.network_error) {
+  if (r.network_error || r.status >= 500) {
     json::JsonObject err = MakeError(
         "outcome_unknown",
-        "停止请求超时或响应丢失，结果未知。不要重试；用 maaend.http.read 查询实例状态。");
+        "停止请求超时、响应丢失或服务端出错，结果未知。不要重试；用 maaend.http.read 查询实例状态。");
     InsertBool(err.Lookup(L"error").GetObject(), L"retriable", false);
     return err;
   }
   if (!r.http_ok()) return UpstreamFailure(r, "POST tasks/stop");
+  json::JsonObject receipt;
+  bool accepted = false;
+  if (!ParseJsonObject(r.body, receipt) || !TryGetBool(receipt, L"ok", accepted) || !accepted)
+    return MakeError("outcome_unknown", "未收到可核实的停止回执，请读取实例状态，勿重复提交。");
   // 回读核实：轮询 state 直到 is_running 变为 false
   bool stopped = false;
   bool verified = false;
@@ -2564,7 +2722,8 @@ inline json::JsonObject HandleTaskStop(BridgeContext& ctx, const json::JsonObjec
       poll_error = "instance_disappeared";
       break;
     }
-    if (!InstanceBool(cur, L"is_running")) {
+    bool running;
+    if (TryGetBool(cur, L"is_running", running) && !running) {
       stopped = true;
       verified = true;
       final_inst = cur;
@@ -2576,7 +2735,7 @@ inline json::JsonObject HandleTaskStop(BridgeContext& ctx, const json::JsonObjec
   InsertBool(out, L"stopped", stopped);
   InsertBool(out, L"verified", verified);
   if (!poll_error.empty()) InsertStrUtf8(out, L"verifyNote", poll_error);
-  if (final_inst) {
+  if (verified) {
     if (final_inst.HasKey(L"task_run_state") &&
         final_inst.Lookup(L"task_run_state").ValueType() == json::JsonValueType::Object) {
       out.Insert(L"task_run_state", final_inst.Lookup(L"task_run_state"));
@@ -2595,7 +2754,7 @@ inline json::JsonObject HandleTaskStop(BridgeContext& ctx, const json::JsonObjec
 // ---------------------------------------------------------------------------
 
 inline json::JsonObject ConfigRedactedView(const CatalogFetch& catalog, json::JsonObject const& cfg,
-                                           const std::wstring& only_instance) {
+                                           const std::wstring& only_instance, bool include_options = true) {
   json::JsonObject view;
   std::wstring ver;
   if (TryGetString(cfg, L"version", ver)) InsertStr(view, L"version", ver);
@@ -2636,7 +2795,7 @@ inline json::JsonObject ConfigRedactedView(const CatalogFetch& catalog, json::Js
           if (TryGetBool(st, L"runOnce", run_once) && run_once) InsertBool(t, L"runOnce", run_once);
           if (TryGetBool(st, L"expanded", expanded)) InsertBool(t, L"expanded", expanded);
           json::JsonObject opts;
-          if (TryGetObject(st, L"optionValues", opts)) {
+          if (include_options && TryGetObject(st, L"optionValues", opts)) {
             json::JsonObject out_opts;
             for (auto&& kv : opts) {
               auto key = std::wstring(kv.Key());
@@ -2654,12 +2813,7 @@ inline json::JsonObject ConfigRedactedView(const CatalogFetch& catalog, json::Js
                 out_opts.Insert(key, masked);
                 continue;
               }
-              if (type == L"hotkey" && !CheckHotkeyValue(def, val).ok) {
-                json::JsonObject masked;
-                InsertStr(masked, L"type", type);
-                InsertBool(masked, L"redacted", true);
-                out_opts.Insert(key, masked);
-              } else if (type == L"input") {
+              if (type == L"input") {
                 json::JsonObject masked;
                 InsertStr(masked, L"type", type);
                 json::JsonObject values;
@@ -2667,7 +2821,8 @@ inline json::JsonObject ConfigRedactedView(const CatalogFetch& catalog, json::Js
                   json::JsonObject out_values;
                   for (auto&& ikv : values) {
                     InputFieldRules rules = FindInputRules(def, std::wstring(ikv.Key()), false);
-                    if (!rules.found || rules.password) {
+                    if (!rules.found || rules.password || rules.is_path ||
+                        ikv.Value().ValueType() != json::JsonValueType::String) {
                       InsertStr(out_values, std::wstring(ikv.Key()), L"<redacted>");
                     } else {
                       out_values.Insert(std::wstring(ikv.Key()), ikv.Value());
@@ -2677,7 +2832,15 @@ inline json::JsonObject ConfigRedactedView(const CatalogFetch& catalog, json::Js
                 }
                 out_opts.Insert(key, masked);
               } else {
-                out_opts.Insert(key, val);  // select/switch/checkbox 原样
+                // 只展示通过当前声明校验的字段，不透传选项上的扩展数据。
+                auto validated = ValidateOptionValue(def, val, controller, resource);
+                if (validated.ok) out_opts.Insert(key, validated.value);
+                else {
+                  json::JsonObject masked;
+                  InsertStr(masked, L"type", type);
+                  InsertBool(masked, L"redacted", true);
+                  out_opts.Insert(key, masked);
+                }
               }
             }
             t.Insert(L"optionValues", out_opts);
@@ -2707,7 +2870,11 @@ inline json::JsonObject HandleConfigRead(BridgeContext& ctx, const json::JsonObj
   CatalogFetch catalog = FetchCatalog(ctx);
   if (!catalog.ok) return catalog.error;
   std::wstring only_instance;
-  TryGetString(args, L"instanceId", only_instance);
+  bool include_options = true;
+  if ((args.HasKey(L"instanceId") && (!TryGetString(args, L"instanceId", only_instance) ||
+                                      !ValidInstanceId(ToUtf8(only_instance)))) ||
+      (args.HasKey(L"includeOptions") && !TryGetBool(args, L"includeOptions", include_options)))
+    return MakeError("invalid_request", "请检查实例 ID 与选项显示方式。");
   SnapshotFetch snap = FetchSnapshot(ctx);
   json::JsonObject out;
   if (snap.ok) {
@@ -2715,7 +2882,7 @@ inline json::JsonObject HandleConfigRead(BridgeContext& ctx, const json::JsonObj
     InsertStrUtf8(out, L"catalogHash", catalog.hash);
     InsertStr(out, L"revision", snap.revision);
     InsertBool(out, L"snapshotSupported", true);
-    out.Insert(L"config", ConfigRedactedView(catalog, snap.config, only_instance));
+    out.Insert(L"config", ConfigRedactedView(catalog, snap.config, only_instance, include_options));
     return out;
   }
   if (snap.missing) {
@@ -2736,7 +2903,7 @@ inline json::JsonObject HandleConfigRead(BridgeContext& ctx, const json::JsonObj
     InsertStrUtf8(out, L"revision", "");
     InsertStrUtf8(out, L"warning",
                   "上游缺少 /api/config/snapshot；无版本读取仅用于查看，任何配置写入都会被拒绝。");
-    out.Insert(L"config", ConfigRedactedView(catalog, cfg, only_instance));
+    out.Insert(L"config", ConfigRedactedView(catalog, cfg, only_instance, include_options));
     return out;
   }
   return snap.error;
@@ -2916,7 +3083,7 @@ inline json::JsonObject HandleConfigUpdate(BridgeContext& ctx, const json::JsonO
       for (auto&& okv : inner) {
         if (!reachable.count(std::wstring(okv.Key()))) {
           return MakeError("unknown_option",
-                           "选项未声明对该任务可用（不在任务/控制器/资源/全局声明内）");
+                           "此选项不属于该任务条目或不适用于当前控制器和资源。");
         }
         json::JsonObject def;
         if (!GetOptionDef(catalog, std::wstring(okv.Key()), def)) {
@@ -2925,16 +3092,25 @@ inline json::JsonObject HandleConfigUpdate(BridgeContext& ctx, const json::JsonO
         if (okv.Value().ValueType() != json::JsonValueType::Object) {
           return detail::ArgsError("选项值必须是对象");
         }
+        if (!OptionAppliesTo(def, controller_name, resource_name))
+          return MakeError("unknown_option", "此选项不适用于当前控制器和资源。");
         OptionCheck check =
             ValidateOptionValue(def, okv.Value().GetObject(), controller_name, resource_name);
         if (!check.ok) {
           return MakeError(check.code, check.message);
         }
-        // 保留原值中的 encryptedValues（凭据字段不因写入而丢失）
+        // 保留未指定的输入、热键及密文。只将本次已验证的字段合并进原值。
         json::JsonObject normalized = check.value;
         if (existing_values.HasKey(std::wstring(okv.Key())) &&
             existing_values.Lookup(std::wstring(okv.Key())).ValueType() == json::JsonValueType::Object) {
           auto old = existing_values.Lookup(std::wstring(okv.Key())).GetObject();
+          json::JsonObject previous, patch;
+          if (TryGetObject(normalized, L"values", patch) &&
+              TryGetObject(old, L"values", previous) &&
+              old.GetNamedString(L"type", L"") == normalized.GetNamedString(L"type")) {
+            for (auto&& prior : previous)
+              if (!patch.HasKey(prior.Key())) patch.Insert(prior.Key(), prior.Value());
+          }
           if (old.HasKey(L"encryptedValues") &&
               old.Lookup(L"encryptedValues").ValueType() == json::JsonValueType::Object) {
             normalized.Insert(L"encryptedValues", old.Lookup(L"encryptedValues"));
@@ -3014,11 +3190,11 @@ inline json::JsonObject HandleConfigUpdate(BridgeContext& ctx, const json::JsonO
   save.path = "/api/config";
   save.body = ToUtf8(save_body.Stringify());
   UpstreamOutcome sr = Upstream(ctx, save);
-  if (sr.network_error) {
+  if (sr.network_error || sr.status >= 500) {
     // 结果未知：不重试，尽力回读一次提供证据
     json::JsonObject err = MakeError(
         "outcome_unknown",
-        "配置写入请求超时或响应丢失，结果未知。不要重试；请用 maaend.http.config.read 复查。");
+        "配置写入超时、响应丢失或服务端出错，结果未知。不要重试；请用 maaend.http.config.read 复查。");
     json::JsonObject detail = err.Lookup(L"error").GetObject();
     InsertBool(detail, L"retriable", false);
     SnapshotFetch probe = FetchSnapshot(ctx);
@@ -3077,6 +3253,7 @@ inline json::JsonObject CapabilitySnapshot(BridgeContext& ctx) {
   if (!catalog.ok) { out.Insert(L"snapshotError", catalog.error); return out; }
   d::Text(out, L"catalogHash", catalog.hash);
   d::Text(out, L"hostVersion", winrt::to_string(catalog.project_version));
+  const auto source = ctx.options->offline ? "package:interface.json" : "runtime:/api/interface";
   json::JsonArray items, tasks;
   if (TryGetArray(catalog.iface, L"task", tasks)) for (auto v : tasks) {
     if (v.ValueType() != json::JsonValueType::Object) continue;
@@ -3084,12 +3261,12 @@ inline json::JsonObject CapabilitySnapshot(BridgeContext& ctx) {
     if (!TryGetString(task, L"name", name)) continue;
     TryGetString(task, L"label", label); TryGetString(task, L"description", description); TryGetString(task, L"entry", entry);
     auto item = d::Item("task." + winrt::to_string(name), winrt::to_string(ResolveLabel(catalog, label)), "task",
-        winrt::to_string(ResolveLabel(catalog, description)), "runtime:/api/interface");
-    json::JsonObject args; InsertStr(args, L"name", name);
+        winrt::to_string(ResolveLabel(catalog, description)), source);
+    json::JsonObject args; InsertStr(args, L"name", name); InsertStr(args, L"kind", L"task");
     bool supported = !entry.empty() && name.rfind(L"__MXU_", 0) != 0;
     d::Route(item, "maaend.http.catalog.describe", args, supported,
         supported ? "" : "缺少 entry 或属于前端特殊任务");
-    d::Flag(item, L"presentInHost", true); items.Append(item);
+    d::Flag(item, L"presentInHost", !ctx.options->offline); items.Append(item);
   }
   json::JsonObject options;
   if (TryGetObject(catalog.iface, L"option", options)) for (auto kv : options) {
@@ -3098,11 +3275,11 @@ inline json::JsonObject CapabilitySnapshot(BridgeContext& ctx) {
     TryGetString(def, L"label", label);
     auto name = winrt::to_string(kv.Key());
     auto item = d::Item("option." + name, winrt::to_string(ResolveLabel(catalog, label)), "option",
-        "宿主声明的任务选项；输入约束和实际值分别读取目录详情与保存配置", "runtime:/api/interface");
+        "宿主声明的任务选项；输入约束和实际值分别读取目录详情与保存配置", source);
     bool supported = type == L"select" || type == L"switch" || type == L"checkbox" || type == L"input" || type == L"hotkey";
-    json::JsonObject args; d::Text(args, L"name", name);
+    json::JsonObject args; d::Text(args, L"name", name); InsertStr(args, L"kind", L"option");
     d::Route(item, "maaend.http.catalog.describe", args, supported, supported ? "" : "桥未适配此选项类型");
-    d::Text(item, L"optionType", winrt::to_string(type)); d::Flag(item, L"presentInHost", true); items.Append(item);
+    d::Text(item, L"optionType", winrt::to_string(type)); d::Flag(item, L"presentInHost", !ctx.options->offline); items.Append(item);
   }
   out.Insert(L"items", items); return out;
 }
@@ -3130,6 +3307,11 @@ inline json::JsonObject HandleHostInspect(BridgeContext& ctx, const json::JsonOb
 inline json::JsonObject Dispatch(BridgeContext& ctx, std::string_view path,
                                  const json::JsonObject& args) {
   try {
+    if (ctx.options->offline && path != "/health" && path != "/status" &&
+        path != "/catalog/search" && path != "/catalog/describe" &&
+        path != "/capabilities/search" && path != "/capabilities/describe") {
+      return MakeError("offline_catalog", "离线目录只支持查阅声明。请用实时模式连接 MaaEnd 后再操作。");
+    }
     if (path == "/host/prepare") {
       try { return dynamic::Prepare(ctx, args); }
       catch (...) { return pudding::disclosure::Error("invalid_receipt_or_arguments", "凭据过期或参数无效，请重新检查缺口和成员"); }
@@ -3147,6 +3329,8 @@ inline json::JsonObject Dispatch(BridgeContext& ctx, std::string_view path,
     if (path == "/catalog/describe") return HandleCatalogDescribe(ctx, args);
     if (path == "/read") return HandleRead(ctx, args);
     if (path == "/invoke") return HandleInvoke(ctx, args);
+    if (path == "/queue/run") return HandleInvoke(ctx, args, true);
+    if (path == "/task/history") return HandleTaskHistory(ctx, args);
     if (path == "/task/stop") return HandleTaskStop(ctx, args);
     if (path == "/config/read") return HandleConfigRead(ctx, args);
     if (path == "/config/update") return HandleConfigUpdate(ctx, args);

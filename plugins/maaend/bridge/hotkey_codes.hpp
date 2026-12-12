@@ -1,4 +1,4 @@
-// Numeric key mappings from MaaXYZ/MXU d556cce, src/utils/pipelineOverride.ts.
+// Numeric key mappings from MaaXYZ/MXU ca0c09f, src/utils/pipelineOverride.ts.
 // These constants are data only; this module does not send keyboard input.
 #pragma once
 #include <map>

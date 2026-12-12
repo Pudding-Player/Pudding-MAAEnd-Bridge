@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
-    [ValidateRange(1, 65535)][int]$UpstreamPort = 12701
+    [ValidateRange(1, 65535)][int]$UpstreamPort = 12701,
+    [string]$CatalogDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,5 +22,15 @@ $bridge = Join-Path $PSScriptRoot 'bridge\maaend-bridge.exe'
 if (-not (Test-Path -LiteralPath $bridge -PathType Leaf)) {
     throw "Bridge payload is missing: $bridge"
 }
-& $bridge --upstream-port $UpstreamPort --token-env $tokenVariable --port $endpoint.Port
+if ($CatalogDirectory) {
+    $previous = $env:MAAEND_CATALOG_DIR
+    try {
+        $env:MAAEND_CATALOG_DIR = (Resolve-Path -LiteralPath $CatalogDirectory).ProviderPath
+        & $bridge --offline --token-env $tokenVariable --port $endpoint.Port
+    } finally {
+        $env:MAAEND_CATALOG_DIR = $previous
+    }
+} else {
+    & $bridge --upstream-port $UpstreamPort --token-env $tokenVariable --port $endpoint.Port
+}
 exit $LASTEXITCODE

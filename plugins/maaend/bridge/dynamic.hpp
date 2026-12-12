@@ -25,7 +25,7 @@ inline d::Object BackendInspect(const d::Object& args) {
   d::Array members; auto end = (std::min)(matches.size(), static_cast<size_t>(offset) + limit);
   for (size_t i = offset; i < end; ++i) {
     auto member = d::Object::Parse(matches[i].Stringify());
-    d::Text(member, L"source", "MXU:web_server.rs@d556cce"); d::Flag(member, L"runtimeVerified", false);
+    d::Text(member, L"source", "MXU:web_server.rs@ca0c09f"); d::Flag(member, L"runtimeVerified", false);
     if (!gap.empty()) {
       d::Object candidate; d::Text(candidate, L"target", "backend"); d::Text(candidate, L"member", d::Text(member, L"name"));
       d::Text(candidate, L"gapId", gap); candidate.Insert(L"declaration", matches[i]);
@@ -118,7 +118,7 @@ inline d::Object Prepare(BridgeContext& ctx, const d::Object& args) {
       d::Text(candidate, L"instanceHash", Sha256Hex(ToUtf8(instance.Stringify())));
     }
     payload.Insert(L"keywords", keywords); preview.Insert(L"arguments", keywords);
-    d::Text(preview, L"source", "MXU:web_server.rs@d556cce");
+    d::Text(preview, L"source", "MXU:web_server.rs@ca0c09f");
     d::Text(preview, L"effect", d::Text(declaration, L"summary"));
     d::Flag(preview, L"runtimeRouteVerified", false);
   } else return d::Error("operation_mismatch", "后端方法使用 invoke，已有配置叶字段使用 set");
