@@ -4,6 +4,11 @@ C++ 原生桥包装 MaaEnd（MXU）已有本地 API，使用与 Tauri GUI 共享
 
 ## 使用
 
+在 Pudding 中通过「工具与扩展 → 插件 → 检查更新」打开[插件发布页](https://github.com/Pudding-Player/Pudding-MAAEnd-Bridge/releases)。
+停用插件后导入新版交付目录，按下面的连接步骤重新启用。交付目录的 `bridge-package.json` 记录包内文件的大小和 SHA-256，原生文件另附校验值。
+
+随包说明见[连接与任务](skills/maaend-bridge/SKILL.md)及[操作手册](skills/maaend-operator/SKILL.md)。
+
 交付目录为 `dist/plugins/maaend/`，在 Pudding 中导入该目录，启动桥后启用插件。由用户手动启动 MaaEnd、启用本机 Web 服务，并准备实例、控制器和资源；桥不自动启动 GUI、不扫描端口或新建实例。
 
 为桥和 Pudding 设置同一份进程环境变量 `MAAEND_BRIDGE_TOKEN`。在交付目录运行 `start-bridge.ps1`，后端端口不是默认 12701 时使用 `-UpstreamPort`。桥的 MCP 入口为 `http://127.0.0.1:23121/mcp`。令牌不进入插件清单或包体。

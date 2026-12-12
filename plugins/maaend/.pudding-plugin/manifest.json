@@ -2,7 +2,8 @@
   "schemaVersion": 2,
   "id": "maaend",
   "name": "MaaEnd 桥",
-  "version": "0.3.0",
+  "version": "0.3.1",
+  "versionUrl": "https://raw.githubusercontent.com/Pudding-Player/Pudding-MAAEnd-Bridge/main/plugins/maaend/version.json",
   "description": "MaaEnd 独立原生适配：发现任务与实例，按既有选项运行任务，停止并核实，版本化调整任务顺序、启停与声明参数。",
   "skills": [
     "./skills"
