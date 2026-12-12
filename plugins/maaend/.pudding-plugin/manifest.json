@@ -1,10 +1,10 @@
 {
   "schemaVersion": 2,
   "id": "maaend",
-  "name": "MaaEnd 桥",
+  "name": "MaaEnd",
   "version": "0.3.1",
   "versionUrl": "https://raw.githubusercontent.com/Pudding-Player/Pudding-MAAEnd-Bridge/main/plugins/maaend/version.json",
-  "description": "浏览 MaaEnd 任务和选项，按已保存的实例配置运行单个任务或队列，查看进度和运行历史，调整任务顺序、启停和选项。",
+  "description": "浏览任务和选项，调整执行顺序，按已保存的配置运行单个任务或队列，查看进度和历史记录。",
   "officialSource": {
     "repository": "MaaEnd/MaaEnd",
     "version": "v3.5.0",
