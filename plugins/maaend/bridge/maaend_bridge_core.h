@@ -357,7 +357,7 @@ inline const std::vector<RouteInfo>& Routes() {
       {"/health", "GET"},         {"/mcp", "POST"},      {"/status", "POST"},   {"/catalog/search", "POST"},
       {"/catalog/describe", "POST"}, {"/read", "POST"},  {"/invoke", "POST"},
       {"/queue/run", "POST"}, {"/task/history", "POST"}, {"/task/stop", "POST"},     {"/config/read", "POST"},
-      {"/config/update", "POST"},
+      {"/config/update", "POST"}, {"/selection/add", "POST"}, {"/selection/remove", "POST"},
       {"/capabilities/search", "POST"}, {"/capabilities/describe", "POST"}, {"/host/inspect", "POST"},
       {"/host/prepare", "POST"}, {"/host/invoke", "POST"}, {"/host/set", "POST"},
   };
@@ -1818,6 +1818,8 @@ inline std::wstring FetchMaaVersion(BridgeContext& ctx) {
 
 struct MutationRecord {
   std::wstring instance_id;
+  std::wstring removed_id;
+  std::optional<json::JsonObject> appended;
   std::vector<std::wstring> new_order;                              // 空 = 不调整
   std::map<std::wstring, bool> enabled;                             // selectedTask id -> enabled
   std::map<std::wstring, std::map<std::wstring, json::JsonObject>> option_values;
@@ -1896,6 +1898,29 @@ inline bool ChangesWithinScope(json::JsonObject const& base, json::JsonObject co
     if (!TryGetArray(bo, L"selectedTasks", bt) || !TryGetArray(no, L"selectedTasks", nt)) {
       reason = "selected-tasks-missing";
       return false;
+    }
+    // 增删与修改分开提交；逐项核实原有条目未被替换、重排或顺带修改。
+    if (rec.appended || !rec.removed_id.empty()) {
+      uint32_t next_pos = 0;
+      bool removed = false;
+      for (auto&& item : bt) {
+        std::wstring id;
+        if (item.ValueType() != json::JsonValueType::Object ||
+            !TryGetString(item.GetObject(), L"id", id) || id.empty()) {
+          reason = "invalid-selected-task"; return false;
+        }
+        if (id == rec.removed_id && !removed) { removed = true; continue; }
+        if (next_pos >= nt.Size() || !DeepEqual(item, nt.GetAt(next_pos++))) {
+          reason = "existing-task-changed"; return false;
+        }
+      }
+      if (rec.appended && (next_pos >= nt.Size() || !DeepEqual(*rec.appended, nt.GetAt(next_pos++)))) {
+        reason = "added-task-mismatch"; return false;
+      }
+      if (removed != !rec.removed_id.empty() || next_pos != nt.Size()) {
+        reason = "unexpected-selection-change"; return false;
+      }
+      continue;
     }
     if (bt.Size() != nt.Size() || (!rec.new_order.empty() && rec.new_order.size() != nt.Size())) {
       reason = "selected-task-count-changed";
@@ -2921,11 +2946,46 @@ inline json::JsonObject ArgsError(const char* msg) {
 
 }  // namespace detail
 
-inline json::JsonObject HandleConfigUpdate(BridgeContext& ctx, const json::JsonObject& args) {
+// 与 MXU 的 initializeAllOptionValues 对齐，只递归默认选项选中的分支。
+inline bool InitTaskOptions(const CatalogFetch& catalog, std::vector<std::wstring> pending,
+                            json::JsonObject& values) {
+  while (!pending.empty()) {
+    auto key = std::move(pending.back());
+    pending.pop_back();
+    if (values.HasKey(key)) continue;
+    json::JsonObject def;
+    if (!GetOptionDef(catalog, key, def)) return false;
+    auto type = EffectiveOptionType(def);
+    if (type != L"input" && type != L"hotkey" && type != L"checkbox" &&
+        type != L"switch" && type != L"select") return false;
+    auto value = DefaultOptionValue(def, type);
+    values.Insert(key, value);
+    std::vector<std::wstring> selected;
+    if (type == L"checkbox") selected = StringArray(value, L"caseNames");
+    if (type == L"switch") selected.push_back(SwitchCaseName(def, value.GetNamedBoolean(L"value")));
+    if (type == L"select") selected.emplace_back(value.GetNamedString(L"caseName"));
+    json::JsonArray cases;
+    if (!TryGetArray(def, L"cases", cases)) continue;
+    for (auto&& item : cases) {
+      if (item.ValueType() != json::JsonValueType::Object) continue;
+      auto branch = item.GetObject();
+      std::wstring name;
+      if (!TryGetString(branch, L"name", name) ||
+          std::find(selected.begin(), selected.end(), name) == selected.end()) continue;
+      for (auto&& child : StringArray(branch, L"option")) pending.push_back(child);
+    }
+  }
+  return true;
+}
+
+enum class SelectionEdit { None, Add, Remove };
+
+inline json::JsonObject HandleConfigUpdate(BridgeContext& ctx, const json::JsonObject& args,
+                                          SelectionEdit edit = SelectionEdit::None) {
   // 1) 参数形状：只接受白名单键
-  static const std::set<std::wstring> kAllowedKeys = {
-      L"instanceId", L"catalogHash", L"baseRevision", L"taskOrder", L"taskEnabled",
-      L"optionValues"};
+  std::set<std::wstring> kAllowedKeys = {L"instanceId", L"catalogHash", L"baseRevision"};
+  if (edit == SelectionEdit::None) kAllowedKeys.insert({L"taskOrder", L"taskEnabled", L"optionValues"});
+  else kAllowedKeys.insert(edit == SelectionEdit::Add ? L"taskName" : L"selectedTaskId");
   for (auto&& kv : args) {
     if (!kAllowedKeys.count(std::wstring(kv.Key()))) return detail::ArgsError("请求包含未支持的字段");
   }
@@ -2944,7 +3004,7 @@ inline json::JsonObject HandleConfigUpdate(BridgeContext& ctx, const json::JsonO
   bool has_order = args.HasKey(L"taskOrder");
   bool has_enabled = args.HasKey(L"taskEnabled");
   bool has_options = args.HasKey(L"optionValues");
-  if (!has_order && !has_enabled && !has_options) {
+  if (edit == SelectionEdit::None && !has_order && !has_enabled && !has_options) {
     return detail::ArgsError("至少提供 taskOrder/taskEnabled/optionValues 之一");
   }
   // 2) 目录证据
@@ -2993,8 +3053,8 @@ inline json::JsonObject HandleConfigUpdate(BridgeContext& ctx, const json::JsonO
       return MakeError("structure_drift", "selectedTasks 含非对象项");
     }
     std::wstring tid;
-    if (!TryGetString(v.GetObject(), L"id", tid)) {
-      return MakeError("structure_drift", "selectedTasks 项缺少 id");
+    if (!TryGetString(v.GetObject(), L"id", tid) || tid.empty() || task_map.count(tid)) {
+      return MakeError("structure_drift", "selectedTasks 项缺少 id 或 id 重复");
     }
     ids.push_back(tid);
     task_map[tid] = v.GetObject();
@@ -3002,6 +3062,56 @@ inline json::JsonObject HandleConfigUpdate(BridgeContext& ctx, const json::JsonO
   MutationRecord rec;
   rec.instance_id = instance_id_w;
   std::vector<std::string> changes;
+  std::wstring edited_id;
+  if (edit != SelectionEdit::None) {
+    auto state = FetchState(ctx);
+    if (!state.ok) return state.error;
+    json::JsonObject current;
+    bool running = false;
+    if (InstanceExists(state, instance_id, current) &&
+        (!TryGetBool(current, L"is_running", running) || running))
+      return MakeError("instance_busy", "请在实例空闲时调整任务列表。");
+    if (edit == SelectionEdit::Add) {
+      std::wstring name, controller, resource;
+      if (!TryGetString(args, L"taskName", name) || name.empty() || name.size() > 256 ||
+          name.rfind(L"__MXU_", 0) == 0) return detail::ArgsError("请使用目录中的常规任务名");
+      auto task = FindTask(catalog, name);
+      if (!task.found || task.entry.empty()) return MakeError("unknown_task", "未找到有入口的任务声明");
+      TryGetString(*base_instance, L"controllerName", controller);
+      TryGetString(*base_instance, L"resourceName", resource);
+      if (!OptionAppliesTo(task.raw, controller, resource))
+        return MakeError("task_not_compatible", "任务与当前控制器或资源不匹配。");
+      json::JsonObject options;
+      if (!InitTaskOptions(catalog, task.option_keys, options))
+        return MakeError("invalid_options", "任务默认选项声明不完整，未修改配置");
+      // 与 MXU generateId 一样使用七位小写字母或数字。重复添加同名任务也保留独立 ID。
+      unsigned char entropy[7];
+      if (BCryptGenRandom(nullptr, entropy, sizeof(entropy), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
+        return MakeError("internal_error", "无法生成条目标识");
+      for (auto v : entropy) edited_id += L"0123456789abcdefghijklmnopqrstuvwxyz"[v % 36];
+      if (task_map.count(edited_id)) return MakeError("id_conflict", "生成的条目标识已存在");
+      json::JsonObject item;
+      InsertStr(item, L"id", edited_id);
+      InsertStr(item, L"taskName", name);
+      InsertBool(item, L"enabled", true);
+      InsertBool(item, L"expanded", !task.option_keys.empty() || !task.description.empty());
+      item.Insert(L"optionValues", options);
+      rec.appended = item;
+      task_map.emplace(edited_id, item);
+      ids.push_back(edited_id);
+      changes.push_back("已追加任务条目");
+    } else {
+      if (!TryGetString(args, L"selectedTaskId", edited_id) || !task_map.count(edited_id))
+        return MakeError("unknown_task", "请选择当前实例中的准确条目 ID");
+      std::wstring name;
+      if (!TryGetString(task_map.at(edited_id), L"taskName", name) ||
+          name.rfind(L"__MXU_", 0) == 0 || !FindTask(catalog, name).found)
+        return MakeError("unsupported_task", "只允许移除当前目录声明的常规任务条目");
+      rec.removed_id = edited_id;
+      ids.erase(std::find(ids.begin(), ids.end(), edited_id));
+      changes.push_back("已移除指定任务条目");
+    }
+  }
   // 5) taskOrder：必须是既有 id 的重排
   std::vector<std::wstring> new_order;
   if (has_order) {
@@ -3229,12 +3339,15 @@ inline json::JsonObject HandleConfigUpdate(BridgeContext& ctx, const json::JsonO
   json::JsonObject out = MakeOk();
   InsertBool(out, L"applied", true);
   InsertBool(out, L"verified", verified);
+  if (!edited_id.empty()) InsertStr(out, L"selectedTaskId", edited_id);
   InsertStr(out, L"revision", new_revision);
   json::JsonArray ch;
   for (auto& c : changes) ch.Append(json::JsonValue::CreateStringValue(ToH(c)));
   out.Insert(L"changes", ch);
   if (!verified) {
     InsertStrUtf8(out, L"note", "已写入但回读核实未通过；请用 maaend.http.config.read 复查。");
+  } else if (edit != SelectionEdit::None) {
+    InsertStrUtf8(out, L"note", "任务列表已回读核实，本次没有运行任务。");
   } else {
     InsertStrUtf8(out, L"note",
                   "改动只影响该实例任务列表的顺序、启停与已声明选项；对正在运行的任务不生效。");
@@ -3334,6 +3447,8 @@ inline json::JsonObject Dispatch(BridgeContext& ctx, std::string_view path,
     if (path == "/task/stop") return HandleTaskStop(ctx, args);
     if (path == "/config/read") return HandleConfigRead(ctx, args);
     if (path == "/config/update") return HandleConfigUpdate(ctx, args);
+    if (path == "/selection/add") return HandleConfigUpdate(ctx, args, SelectionEdit::Add);
+    if (path == "/selection/remove") return HandleConfigUpdate(ctx, args, SelectionEdit::Remove);
     return MakeError("unknown_route", "未知路径");
   } catch (const winrt::hresult_error& e) {
     return MakeError("internal_error", ToUtf8(e.message()));

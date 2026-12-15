@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "maaend",
   "name": "MaaEnd",
-  "version": "0.3.1",
-  "versionUrl": "https://raw.githubusercontent.com/Pudding-Player/Pudding-MAAEnd-Bridge/main/plugins/maaend/version.json",
-  "description": "浏览任务和选项，调整执行顺序，按已保存的配置运行单个任务或队列，查看进度和历史记录。",
+  "version": "0.4.0",
+  "versionUrl": "https://cnb.cool/pudding-player/Pudding/-/git/raw/main/.github/updates/plugins/maaend.json",
+  "description": "查询任务和选项，向实例添加或移除任务，调整顺序、开关和参数，运行队列并查阅结果。",
   "officialSource": {
     "repository": "MaaEnd/MaaEnd",
     "version": "v3.5.0",
@@ -13,7 +13,7 @@
     "bytes": 47153216,
     "sha256": "27beaf49a964b80c6334470a709e19a92a9374e0ab34f4c6758e08159a89db11",
     "urls": [
-      "https://cnb.cool/pudding-player/Pudding/-/releases/download/maaend-v0.3.1/maaend-0.3.1-source.tar.gz",
+      "https://cnb.cool/pudding-player/Pudding/-/releases/download/maaend-v0.4.0/maaend-0.4.0-source.tar.gz",
       "https://codeload.github.com/MaaEnd/MaaEnd/tar.gz/d2fe94cd162f96b6f50efe13645365071cfa39b4"
     ]
   },
@@ -289,6 +289,46 @@
         "exposure": "afterRead",
         "promptVisible": false,
         "timeoutMs": 25000
+      },
+      "selection.add": {
+        "effect": "localWrite",
+        "effectIsDynamic": false,
+        "concurrencySafe": false,
+        "concurrency": "serial",
+        "scope": "fields",
+        "scopeTarget": "instanceId",
+        "scopeReader": "maaend.http.config.read",
+        "verification": "state",
+        "modelUsage": "none",
+        "maxResultChars": 24000,
+        "deferred": true,
+        "alwaysLoad": false,
+        "exposure": "afterRead",
+        "promptVisible": false,
+        "timeoutMs": 60000,
+        "searchHint": "添加 MaaEnd 任务条目",
+        "unattended": "forbidden",
+        "idempotency": "neverRetry"
+      },
+      "selection.remove": {
+        "effect": "localWrite",
+        "effectIsDynamic": false,
+        "concurrencySafe": false,
+        "concurrency": "serial",
+        "scope": "delete",
+        "scopeTarget": "selectedTaskId",
+        "verification": "state",
+        "modelUsage": "none",
+        "maxResultChars": 24000,
+        "deferred": true,
+        "alwaysLoad": false,
+        "exposure": "afterRead",
+        "promptVisible": false,
+        "timeoutMs": 60000,
+        "searchHint": "移除 MaaEnd 任务条目",
+        "risk": "high",
+        "idempotency": "neverRetry",
+        "unattended": "forbidden"
       }
     },
     "toolAliases": {

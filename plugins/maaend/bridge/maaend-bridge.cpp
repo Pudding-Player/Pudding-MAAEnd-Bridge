@@ -39,7 +39,8 @@ std::atomic<int> g_active_connections{0};
 std::mutex g_write_mutex;
 
 bool IsWriteRoute(const std::string& path) {
-  return path == "/invoke" || path == "/queue/run" || path == "/task/stop" || path == "/config/update" || path == "/host/invoke" || path == "/host/set";
+  return path == "/invoke" || path == "/queue/run" || path == "/task/stop" || path == "/config/update" ||
+         path == "/selection/add" || path == "/selection/remove" || path == "/host/invoke" || path == "/host/set";
 }
 
 std::string ReadTokenFromEnv() {

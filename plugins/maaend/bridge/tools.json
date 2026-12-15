@@ -522,5 +522,81 @@
       ],
       "additionalProperties": false
     }
+  },
+  {
+    "path": "/selection/add",
+    "name": "selection.add",
+    "title": "添加 MaaEnd 任务条目",
+    "description": "向空闲实例末尾添加当前目录中的常规任务，按软件默认值初始化嵌套选项。允许同名，返回新的 selectedTaskId。不执行任务。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "instanceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "catalogHash": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "baseRevision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "taskName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "instanceId",
+        "catalogHash",
+        "baseRevision",
+        "taskName"
+      ]
+    }
+  },
+  {
+    "path": "/selection/remove",
+    "name": "selection.remove",
+    "title": "移除 MaaEnd 任务条目",
+    "description": "从空闲实例的已选列表移除一个确定的 selectedTaskId，连同该条目的选项一起移除。保留同名其他条目和任务声明。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "instanceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "catalogHash": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "baseRevision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "selectedTaskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "instanceId",
+        "catalogHash",
+        "baseRevision",
+        "selectedTaskId"
+      ]
+    }
   }
 ]

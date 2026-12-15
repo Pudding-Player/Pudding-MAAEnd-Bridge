@@ -4,7 +4,7 @@
 
 ## 连接
 
-1. 在 Pudding 的「工具与扩展」中导入插件目录。插件更新可从[发布页](https://github.com/Pudding-Player/Pudding-MAAEnd-Bridge/releases)获取。
+1. 在 Pudding 的「工具与扩展」中导入插件目录。插件更新可从[发布页](https://cnb.cool/pudding-player/Pudding/-/releases/tag/maaend-v0.4.0)获取。
 2. 为 Pudding 和桥设置相同的进程环境变量 `MAAEND_BRIDGE_TOKEN`，令牌仅保存在本机。
 3. 运行 MaaEnd，确认已启用本机 Web 服务，然后在插件目录运行 `./start-bridge.ps1`。端口与默认值 12701 不同时，加上 `-UpstreamPort` 和实际端口。
 4. 启用插件并查看连接状态。需要执行任务时，在 MaaEnd 中选择实例、连接控制器并加载资源。
@@ -28,6 +28,7 @@
 | `config.read` | 读取经过脱敏的保存配置。只查实例、条目 ID、顺序与启用状态时，传 `includeOptions: false`。 |
 | `config.update` | 使用目录指纹和配置修订号调整已有任务的顺序、启停及声明允许的选项，并回读核对。 |
 | `invoke` | 提交已启用的任务。若实例中有同名条目，用 `selectedTaskId` 指定其中一条。 |
+| `selection.add`、`selection.remove` | 在实例空闲时追加目录中的常规任务或按条目 ID 移除一项。新增时按默认值初始化嵌套选项，移除时保留同名的其他条目。每次操作后核对 `verified` 和新修订。 |
 | `queue.run` | 用同一份配置中的条目 ID 按请求顺序提交，保留原配置顺序。各条目须属于同一实例，不能重复同一个 ID。 |
 | `task.stop`、`task.history` | 请求停止并回读状态，或从新到旧查询桌面端保存的执行摘要。按实例、时间和任务 ID 对照本次回执。 |
 
