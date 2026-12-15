@@ -6,6 +6,7 @@ if defined PUDDING_BUILD_TMP set "TEMP=%PUDDING_BUILD_TMP%"
 set "TMP=%TEMP%"
 set "TMPDIR=%TEMP%"
 set "OUT=%ROOT%\target\direct"
+if defined PUDDING_BUILD_OUTPUT set "OUT=%PUDDING_BUILD_OUTPUT%"
 if not exist "%TEMP%" mkdir "%TEMP%"
 if not exist "%OUT%" mkdir "%OUT%"
 if not defined VCToolsInstallDir (

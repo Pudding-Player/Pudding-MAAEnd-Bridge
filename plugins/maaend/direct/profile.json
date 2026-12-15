@@ -1,5 +1,6 @@
 {
   "description": "通过 MaaEnd 本机 Web 服务查看任务目录、实例和运行记录，管理配置与任务队列。",
   "binary": "pudding-maaend-direct.exe",
+  "catalog": true,
   "useBridgeContracts": true
 }

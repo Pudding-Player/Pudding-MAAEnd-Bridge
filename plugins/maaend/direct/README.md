@@ -1,9 +1,9 @@
-# MaaEnd 本机直连
+# 原版 MaaEnd 的插件侧运行时接入
 
-此入口由 Pudding 通过标准输入输出启动。它复用 MaaEnd 桥的正式工具契约和 WinHTTP 传输，直接访问运行中的 MaaEnd 本机服务，无需另开桥的 HTTP 监听。
+此目录是正式插件的 stdio 提供者。它通过原版宿主的 WebView2/Tauri 运行时调用本体命令，既有 HTTP 能力用于状态、业务目录和兼容入口，不以 MCP 的已有工具列表为边界。
 
-1. 打开 MaaEnd，在设置中启用本机 Web 服务，端口使用 12701。
-2. 在桥仓根目录运行 `plugins\maaend\direct\build.cmd`。产物在 `target/direct/pudding-maaend-direct.exe`。
-3. 在 Pudding 主仓运行 `pnpm exec node scripts/package-direct-plugin.mjs maaend`，从「工具与扩展」导入生成的插件目录。与独立 HTTP 模式使用相同 ID，同一时间只启用一种模式。
+`native_host.hpp` 负责精确核对 MaaEnd 及其 WebView2 子进程、建立运行时连接、调用命令和保留异步结果。`native_guard.hpp` 仅保护本次本机通道，后台模式 `--native-guard` 监控真实进程身份并在宿主退出时回收对应资源，不接受外部命令或任意过滤规则。
 
-连接卡片同时核对官方接口报告的 MaaEnd 项目名、版本和心跳。目录加载失败或应用关闭后会显示未连接。实例、控制器、资源和任务运行状态沿用各自的判断，已连接不代表任务已经启动。
+`catalog.hpp` 把任务、选项、所有适配器契约及本体命令合并为版本化目录，读取和修改分别经 `api.read` 与 `api.invoke`。`generated/native-commands.json` 和头文件由只读宿主命令注册表产生，不改造、编译或分发宿主代码。
+
+独立构建执行 `direct/build.cmd`。在主仓通过标准适配器组包入口交付，输出为 `dist/plugins/maaend/`。首次重连会启动原安装目录中的原版 MaaEnd，并跳过启动任务；不复制安装目录、用户数据或第三方软件。

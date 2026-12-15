@@ -4,7 +4,7 @@
   "name": "MaaEnd",
   "version": "0.4.0",
   "versionUrl": "https://cnb.cool/pudding-player/Pudding/-/git/raw/main/.github/updates/plugins/maaend.json",
-  "description": "查询任务和选项，向实例添加或移除任务，调整顺序、开关和参数，运行队列并查阅结果。",
+  "description": "由插件连接原版宿主运行时，开放 Rust 本体命令、完整任务及选项和配置控制，不依赖现成 MCP。",
   "officialSource": {
     "repository": "MaaEnd/MaaEnd",
     "version": "v3.5.0",
@@ -21,11 +21,8 @@
     "./skills"
   ],
   "entry": {
-    "run": "http://127.0.0.1:23121/mcp",
-    "headers": {
-      "X-Pudding-Token": "${ENV:MAAEND_BRIDGE_TOKEN}"
-    },
-    "timeoutMs": 60000,
+    "run": "./pudding-maaend-direct.exe",
+    "timeoutMs": 120000,
     "toolExecution": {
       "status": {
         "effect": "readOnly",
@@ -329,6 +326,150 @@
         "risk": "high",
         "idempotency": "neverRetry",
         "unattended": "forbidden"
+      },
+      "connection.status": {
+        "effect": "readOnly",
+        "effectIsDynamic": false,
+        "concurrencySafe": true,
+        "risk": "observe",
+        "concurrency": "readParallel",
+        "modelUsage": "none",
+        "maxResultChars": 24000,
+        "deferred": true,
+        "alwaysLoad": false,
+        "exposure": "always",
+        "promptVisible": false,
+        "timeoutMs": 60000,
+        "verification": "none",
+        "idempotency": "safeRetry",
+        "searchProvider": false
+      },
+      "connection.catalog": {
+        "effect": "readOnly",
+        "effectIsDynamic": false,
+        "concurrencySafe": true,
+        "risk": "observe",
+        "concurrency": "readParallel",
+        "modelUsage": "none",
+        "maxResultChars": 24000,
+        "deferred": true,
+        "alwaysLoad": false,
+        "exposure": "always",
+        "promptVisible": false,
+        "timeoutMs": 60000,
+        "verification": "none",
+        "idempotency": "safeRetry",
+        "searchProvider": false
+      },
+      "connection.describe": {
+        "effect": "readOnly",
+        "effectIsDynamic": false,
+        "concurrencySafe": true,
+        "risk": "observe",
+        "concurrency": "readParallel",
+        "modelUsage": "none",
+        "maxResultChars": 24000,
+        "deferred": true,
+        "alwaysLoad": false,
+        "exposure": "always",
+        "promptVisible": false,
+        "timeoutMs": 60000,
+        "verification": "none",
+        "idempotency": "safeRetry",
+        "searchProvider": false
+      },
+      "api.search": {
+        "effect": "readOnly",
+        "effectIsDynamic": false,
+        "concurrencySafe": true,
+        "risk": "observe",
+        "concurrency": "readParallel",
+        "modelUsage": "none",
+        "maxResultChars": 24000,
+        "deferred": true,
+        "alwaysLoad": false,
+        "exposure": "always",
+        "promptVisible": false,
+        "timeoutMs": 60000,
+        "verification": "none",
+        "idempotency": "safeRetry",
+        "searchProvider": true
+      },
+      "api.describe": {
+        "effect": "readOnly",
+        "effectIsDynamic": false,
+        "concurrencySafe": true,
+        "risk": "observe",
+        "concurrency": "readParallel",
+        "modelUsage": "none",
+        "maxResultChars": 24000,
+        "deferred": true,
+        "alwaysLoad": false,
+        "exposure": "always",
+        "promptVisible": false,
+        "timeoutMs": 60000,
+        "verification": "none",
+        "idempotency": "safeRetry",
+        "searchProvider": false
+      },
+      "api.read": {
+        "effect": "readOnly",
+        "effectIsDynamic": false,
+        "concurrencySafe": true,
+        "risk": "observe",
+        "concurrency": "readParallel",
+        "modelUsage": "none",
+        "maxResultChars": 24000,
+        "deferred": true,
+        "alwaysLoad": false,
+        "exposure": "always",
+        "promptVisible": false,
+        "timeoutMs": 60000,
+        "verification": "none",
+        "idempotency": "safeRetry",
+        "searchProvider": false
+      },
+      "connection.connect": {
+        "effect": "externalWrite",
+        "risk": "high",
+        "concurrency": "gameExclusive",
+        "concurrencySafe": false,
+        "modelUsage": "none",
+        "verification": "state",
+        "idempotency": "neverRetry",
+        "timeoutMs": 100000,
+        "deferred": true,
+        "exposure": "onDemand",
+        "promptVisible": false,
+        "unattended": "forbidden"
+      },
+      "connection.attach": {
+        "effect": "externalWrite",
+        "risk": "high",
+        "concurrency": "gameExclusive",
+        "concurrencySafe": false,
+        "modelUsage": "none",
+        "verification": "state",
+        "idempotency": "neverRetry",
+        "timeoutMs": 100000,
+        "deferred": true,
+        "exposure": "onDemand",
+        "promptVisible": false,
+        "unattended": "forbidden"
+      },
+      "api.invoke": {
+        "effect": "externalWrite",
+        "risk": "high",
+        "concurrency": "gameExclusive",
+        "concurrencySafe": false,
+        "modelUsage": "none",
+        "verification": "state",
+        "idempotency": "neverRetry",
+        "timeoutMs": 100000,
+        "deferred": true,
+        "exposure": "onDemand",
+        "promptVisible": false,
+        "unattended": "forbidden"
       }
     },
     "toolAliases": {
@@ -349,5 +490,12 @@
       "queue.run": "maaend.http.queue.run",
       "task.history": "maaend.http.task.history"
     }
+  },
+  "controls": {
+    "status": "plugin.maaend.connection.status",
+    "connect": "plugin.maaend.connection.connect",
+    "attach": "plugin.maaend.connection.attach",
+    "catalog": "plugin.maaend.connection.catalog",
+    "describe": "plugin.maaend.connection.describe"
   }
 }

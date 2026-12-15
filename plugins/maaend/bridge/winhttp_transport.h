@@ -31,7 +31,7 @@ class WinHttpTransport final : public ITransport {
     if (exchange.path.empty() || exchange.path[0] != '/' ||
         exchange.path.find("..") != std::string::npos ||
         exchange.path.find_first_of("?#") != std::string::npos ||
-        (exchange.method != "GET" && exchange.method != "POST")) {
+        (exchange.method != "GET" && exchange.method != "POST" && exchange.method != "PUT" && exchange.method != "DELETE")) {
       reply.network_error = true;
       reply.network_reason = "forbidden_request";
       return reply;
@@ -64,8 +64,8 @@ class WinHttpTransport final : public ITransport {
       return reply;
     }
 
-    const wchar_t* verb = exchange.method == "GET" ? L"GET" : L"POST";
-    request = WinHttpOpenRequest(connect, verb, ToH(exchange.path).c_str(), nullptr,
+    const auto verb = ToH(exchange.method);
+    request = WinHttpOpenRequest(connect, verb.c_str(), ToH(exchange.path).c_str(), nullptr,
                                  WINHTTP_NO_REFERER, nullptr, 0);
     if (!request) {
       reply.network_error = true;
@@ -79,8 +79,9 @@ class WinHttpTransport final : public ITransport {
 
     const void* body_ptr = exchange.body.empty() ? nullptr : exchange.body.data();
     DWORD body_len = static_cast<DWORD>(exchange.body.size());
+    auto headers = std::wstring(L"Content-Type: application/json\r\nAccept: application/json\r\n");
     BOOL sent = WinHttpSendRequest(
-        request, L"Content-Type: application/json\r\nAccept: application/json\r\n", -1,
+        request, headers.c_str(), -1,
         const_cast<void*>(body_ptr), body_len, body_len, 0);
     if (sent && !WinHttpReceiveResponse(request, nullptr)) {
       sent = FALSE;

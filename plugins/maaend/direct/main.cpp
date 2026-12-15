@@ -1,39 +1,11 @@
 // Pudding 本机模式。只使用父进程传入的标准流，业务操作仍走正式桥的固定契约。
-#include "../bridge/winhttp_transport.h"
-#include "../bridge/generated/mcp_http.hpp"
+#include "catalog.hpp"
 
 #include <iostream>
 
 namespace {
 namespace mcp = pudding::mcp;
 using Obj = maaend::json::JsonObject;
-
-Obj Connection(maaend::BridgeContext& ctx) {
-  Obj result;
-  const auto catalog = maaend::FetchCatalog(ctx);
-  bool alive = false;
-  if (catalog.ok) {
-    maaend::HttpExchange heartbeat;
-    heartbeat.method = "GET";
-    heartbeat.path = "/api/heartbeat";
-    const auto response = maaend::Upstream(ctx, heartbeat);
-    Obj data;
-    bool ok = false;
-    alive = response.http_ok() && maaend::ParseJsonObject(response.body, data) &&
-            maaend::TryGetBool(data, L"ok", ok) && ok;
-    if (alive) {
-      maaend::InsertStr(result, L"version", catalog.project_version);
-      maaend::json::JsonArray tasks;
-      if (maaend::TryGetArray(catalog.iface, L"task", tasks)) {
-        maaend::InsertInt(result, L"taskCount", tasks.Size());
-      }
-    }
-  }
-  maaend::InsertBool(result, L"connected", alive);
-  maaend::InsertStrUtf8(result, L"mode", "official-http");
-  if (!alive) maaend::InsertStrUtf8(result, L"reason", "请启动 MaaEnd 并开启本机 Web 服务。");
-  return result;
-}
 
 mcp::HttpReply HandleLine(maaend::BridgeContext& ctx, const std::string& line) {
   Obj request;
@@ -45,17 +17,19 @@ mcp::HttpReply HandleLine(maaend::BridgeContext& ctx, const std::string& line) {
   Obj params;
   if (method == "tools/call" && maaend::TryGetObject(request, L"params", params)) {
     const auto name = mcp::Text(params, L"name");
-    if (name == "connection.status" || name == "connection.connect") {
+    for (const auto& tool : maaend::direct::kTools) {
+      if (name != tool.name) continue;
       if (mcp::Text(request, L"jsonrpc") != "2.0" || !id ||
           (id.ValueType() != mcp::Type::Number && id.ValueType() != mcp::Type::String)) {
         return mcp::Error(nullptr, 400, -32600, "无效请求");
       }
       Obj args;
-      if (params.HasKey(L"arguments") &&
-          (!maaend::TryGetObject(params, L"arguments", args) || args.Size() != 0)) {
-        return mcp::Error(id, 200, -32602, "连接状态不接受参数");
+      if ((params.HasKey(L"arguments") && !maaend::TryGetObject(params, L"arguments", args)) ||
+          !maaend::direct::KnownKeys(args, Obj::Parse(tool.schema))) {
+        return mcp::Error(id, 200, -32602, "请检查工具的输入参数");
       }
-      return mcp::Result(id, mcp::ToolResult({200, maaend::Stringify(Connection(ctx))}));
+      const auto result = maaend::direct::Invoke(ctx, name, args);
+      return mcp::Result(id, mcp::ToolResult({200, maaend::SerializeResponse(result)}));
     }
   }
   auto reply = mcp::Handle(line, "", [&](const std::string& path, const std::string& body) {
@@ -68,11 +42,11 @@ mcp::HttpReply HandleLine(maaend::BridgeContext& ctx, const std::string& line) {
     if (maaend::ParseJsonObject(reply.body, envelope) &&
         maaend::TryGetObject(envelope, L"result", result) &&
         maaend::TryGetArray(result, L"tools", tools)) {
-      for (const auto name : {"connection.status", "connection.connect"}) {
+      for (const auto& extra : maaend::direct::kTools) {
         Obj tool;
-        mcp::Text(tool, L"name", name);
-        mcp::Text(tool, L"description", "核对本机 MaaEnd 项目、版本与心跳。");
-        tool.Insert(L"inputSchema", Obj::Parse(LR"({"type":"object","properties":{},"additionalProperties":false})"));
+        mcp::Text(tool, L"name", extra.name);
+        mcp::Text(tool, L"description", extra.description);
+        tool.Insert(L"inputSchema", Obj::Parse(extra.schema));
         tools.Append(tool);
       }
       reply.body = maaend::Stringify(envelope);
@@ -83,8 +57,10 @@ mcp::HttpReply HandleLine(maaend::BridgeContext& ctx, const std::string& line) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 1) return 2;
   winrt::init_apartment(winrt::apartment_type::multi_threaded);
+  if(argc==2&&std::string(argv[1])=="--native-guard")return maaend::native_guard::Watch();
+  if (argc != 1) return 2;
+  maaend::native_guard::ResumeWatcher();
   maaend::BridgeOptions options;
   maaend::WinHttpTransport transport(options);
   maaend::BridgeContext ctx{&transport, &options};
