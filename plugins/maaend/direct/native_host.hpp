@@ -20,7 +20,7 @@ namespace maaend::native {
 using Obj=json::JsonObject; using Array=json::JsonArray; using Val=json::JsonValue;
 struct Host {
  bool connected=false; DWORD pid=0; unsigned debug_port=0; std::filesystem::path executable; std::wstring socket_path; std::string version=kMaaNativeVersion; Array methods=Array::Parse(ToH(kMaaNativeCommands));
- Host(){methods.Append(Obj::Parse(LR"({"methodId":"native.job.get","displayName":"读取本体调用结果","group":"运行任务","effect":"readOnly","callable":true,"source":"plugin:WebView2 runtime","inputSchema":{"type":"object","properties":{"jobId":{"type":"string"}},"required":["jobId"],"additionalProperties":false}})"));methods.Append(Obj::Parse(LR"({"methodId":"native.job.release","displayName":"释放已结束的调用结果","group":"运行任务","effect":"hostCommand","callable":true,"source":"plugin:WebView2 runtime","inputSchema":{"type":"object","properties":{"jobId":{"type":"string"}},"required":["jobId"],"additionalProperties":false}})"));}
+ Host(){methods.Append(Obj::Parse(LR"({"methodId":"native.invoke","displayName":"调用完整本体命令入口","group":"本体运行时","effect":"hostCommand","callable":true,"source":"runtime:Tauri invoke","inputSchema":{"type":"object","properties":{"command":{"type":"string","description":"原版本体或 Tauri 插件登记的真实命令名；不受静态目录限制。"},"arguments":{"type":"object"}},"required":["command","arguments"],"additionalProperties":false}})"));methods.Append(Obj::Parse(LR"({"methodId":"native.job.get","displayName":"读取本体调用结果","group":"运行任务","effect":"readOnly","callable":true,"source":"plugin:WebView2 runtime","inputSchema":{"type":"object","properties":{"jobId":{"type":"string"}},"required":["jobId"],"additionalProperties":false}})"));methods.Append(Obj::Parse(LR"({"methodId":"native.job.release","displayName":"释放已结束的调用结果","group":"运行任务","effect":"hostCommand","callable":true,"source":"plugin:WebView2 runtime","inputSchema":{"type":"object","properties":{"jobId":{"type":"string"}},"required":["jobId"],"additionalProperties":false}})"));}
 };
 inline DWORD TcpOwner(unsigned port) {
  DWORD bytes=0; GetExtendedTcpTable(nullptr,&bytes,FALSE,AF_INET,TCP_TABLE_OWNER_PID_LISTENER,0);
@@ -96,13 +96,15 @@ inline Obj Invoke(BridgeContext&,const Host& host,const std::wstring& method,con
  if(!host.connected)return MakeError("native_attach_required","该进程尚未建立插件本体通道；由插件重新连接宿主后即可使用。");
  if(!method.starts_with(L"native."))return MakeError("invalid_method","不是本体命令");
  bool found=false,readOnly=false;for(auto entry:host.methods)if(entry.GetObject().GetNamedString(L"methodId",L"")==method){found=true;readOnly=entry.GetObject().GetNamedString(L"effect",L"")==L"readOnly";break;}if(!found)return MakeError("not_found","当前本体命令目录没有此接口");
- Obj payload;InsertStr(payload,L"command",method.substr(7));payload.Insert(L"arguments",args);
+ Obj payload;std::wstring command=method.substr(7);Obj input=args;
+ if(method==L"native.invoke"){if(!TryGetString(args,L"command",command)||command.empty()||command.size()>512||!TryGetObject(args,L"arguments",input))return MakeError("invalid_arguments","请填写真实本体命令和参数对象");}
+ InsertStr(payload,L"command",command);payload.Insert(L"arguments",input);
  auto literal=Val::CreateStringValue(ToH(Stringify(payload)));
  const auto encoded=ToUtf8(literal.Stringify());std::string expression;
  if(method==L"native.job.get")expression="(()=>{const p=JSON.parse("+encoded+");const j=window.__PUDDING_NATIVE_BRIDGE__?.jobs[p.arguments.jobId];if(!j)throw Error('调用记录不存在');return j})()";
  else if(method==L"native.job.release")expression="(()=>{const p=JSON.parse("+encoded+");const r=window.__PUDDING_NATIVE_BRIDGE__;const j=r?.jobs[p.arguments.jobId];if(!j)throw Error('调用记录不存在');if(j.state==='running')throw Error('调用仍在执行');delete r.jobs[p.arguments.jobId];return {released:true}})()";
  else if(readOnly)expression="(async()=>{const p=JSON.parse("+encoded+");return await window.__TAURI_INTERNALS__.invoke(p.command,p.arguments)})()";
- else expression="(()=>{const p=JSON.parse("+encoded+");const r=window.__PUDDING_NATIVE_BRIDGE__??={jobs:Object.create(null),seq:0};const id=Date.now().toString(36)+'-'+(++r.seq).toString(36);const j=r.jobs[id]={jobId:id,method:p.command,state:'running'};Promise.resolve().then(()=>window.__TAURI_INTERNALS__.invoke(p.command,p.arguments)).then(value=>{j.result=value;j.state='completed'}).catch(error=>{j.error=String(error);j.state='failed'});return {accepted:true,jobId:id,state:'running',next:{methodId:'native.job.get',arguments:{jobId:id}}}})()";
+ else expression="(()=>{const p=JSON.parse("+encoded+");const r=window.__PUDDING_NATIVE_BRIDGE__??={jobs:Object.create(null),seq:0};if(Object.keys(r.jobs).length>=512)return {accepted:false,error:'请先释放已结束的调用记录'};const id=Date.now().toString(36)+'-'+(++r.seq).toString(36);const j=r.jobs[id]={jobId:id,method:p.command,state:'running'};Promise.resolve().then(()=>window.__TAURI_INTERNALS__.invoke(p.command,p.arguments)).then(value=>{j.result=value;j.state='completed'}).catch(error=>{j.error=error instanceof Error?{message:error.message}:error;j.state='failed'});return {accepted:true,jobId:id,state:'running',next:{methodId:'native.job.get',arguments:{jobId:id}}}})()";
  auto result=Evaluate(host,expression);InsertStr(result,L"methodId",method);return result;
 }
 inline bool RunningValue(const json::IJsonValue& value){

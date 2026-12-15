@@ -8,6 +8,9 @@ userVisible: false
 ---
 # MaaEnd 使用约定
 
+本插件以宿主本体为能力边界，不以现成 MCP 或旧业务工具列表为边界。先用 api.search / api.describe 定位真实接口，读取用 api.read，修改和执行用 api.invoke。内存字段变更、官方保存、任务受理和业务完成分别核对。
+
+
 MaaEnd 通过图形宿主管理任务声明、实例配置及自动化执行环境。声明里有一项任务、实例已选中它、执行环境已就绪和本次运行已成功，是四类不同事实。不能套用其他助手的账号、配置组或脚本接口。
 
 用户要求增删实例任务时先用 `config.read` 核对条目和修订。`selection.add` 按当前目录的 `taskName` 追加，保存新返回的 `selectedTaskId`。`selection.remove` 只传目标条目 ID，重名时先消歧。两者都需要实例、目录摘要与配置修订，要求回读 `verified`，结果不明时不重提，不自动运行。
