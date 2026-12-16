@@ -818,15 +818,27 @@ void TestConfigUpdateConflicts(FakeUpstream& fake, maaend::BridgeContext& ctx) {
   const auto original = fake.config.Stringify();
   const auto revision = fake.revision;
   for (const auto status : {400, 409, 428}) {
+    fake.revision = revision + L"-" + std::to_wstring(status);
+    const auto attempted_revision = fake.revision;
     fake.save_reject_status = status;
     const auto rejected = Call(ctx, "/config/update",
                                CommonUpdateArgs(fake, R"(,"taskEnabled":{"t1":false})"));
     CHECK(ErrorCode(rejected) == (status == 400 ? "upstream_rejected" : "revision_conflict"));
     CHECK(Str(rejected, L"submissionStatus") == "notSubmitted");
     CHECK(rejected.HasKey(L"executed") && !rejected.GetNamedBoolean(L"executed"));
-    CHECK(fake.config.Stringify() == original && fake.revision == revision);
+    CHECK(fake.config.Stringify() == original && fake.revision == attempted_revision);
     CHECK(fake.Count("POST /api/config") == ++before);
   }
+  const auto duplicate = Call(ctx, "/config/update",
+                              CommonUpdateArgs(fake, R"(,"taskEnabled":{"t1":false})"));
+  CHECK(Str(duplicate, L"submissionStatus") == "notSubmitted");
+  CHECK(fake.Count("POST /api/config") == before);
+  fake.revision = revision + L"-fresh";
+  const auto fresh = Call(ctx, "/config/update",
+                          CommonUpdateArgs(fake, R"(,"taskEnabled":{"t1":false})"));
+  CHECK(Str(fresh, L"submissionStatus") == "notSubmitted");
+  CHECK(fake.Count("POST /api/config") == before + 1);
+  fake.revision = revision;
   fake.save_reject_status = 0;
 }
 

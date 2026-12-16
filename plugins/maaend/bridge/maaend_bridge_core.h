@@ -27,6 +27,7 @@
 #include <cmath>
 #include <cwctype>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <regex>
 #include <set>
@@ -464,6 +465,8 @@ inline bool ValidCatalogHash(std::string_view h) {
 struct BridgeContext {
   ITransport* transport = nullptr;
   const BridgeOptions* options = nullptr;
+  std::mutex config_rejection_mutex;
+  std::vector<std::string> rejected_config_requests;
 };
 
 inline thread_local bool submission_possible = false;
@@ -3335,6 +3338,15 @@ inline json::JsonObject HandleConfigUpdate(BridgeContext& ctx, const json::JsonO
   save.method = "POST";
   save.path = "/api/config";
   save.body = ToUtf8(save_body.Stringify());
+  const auto version_request = Sha256Hex(save.body);
+  std::unique_lock version_guard(ctx.config_rejection_mutex);
+  if (std::find(ctx.rejected_config_requests.begin(), ctx.rejected_config_requests.end(),
+                version_request) != ctx.rejected_config_requests.end()) {
+    auto rejected = MakeError("revision_conflict", "相同目标和配置版本的保存已被拒绝，未重复发出；需要新的修订证据后才能提交。");
+    InsertStrUtf8(rejected, L"submissionStatus", "notSubmitted");
+    InsertBool(rejected, L"executed", false);
+    return rejected;
+  }
   UpstreamOutcome sr = Upstream(ctx, save);
   if (sr.network_error || sr.status >= 500) {
     // 结果未知：不重试，尽力回读一次提供证据
@@ -3351,6 +3363,9 @@ inline json::JsonObject HandleConfigUpdate(BridgeContext& ctx, const json::JsonO
     return err;
   }
   if (sr.status == 409 || sr.status == 428) {
+    if (ctx.rejected_config_requests.size() == 64)
+      ctx.rejected_config_requests.erase(ctx.rejected_config_requests.begin());
+    ctx.rejected_config_requests.push_back(version_request);
     auto rejected = MakeError("revision_conflict",
                               "上游判定版本冲突或缺少版本，本次未保存。需要继续修改时先读取最新配置；用户要求遇冲突停止时不再提交。");
     InsertStrUtf8(rejected, L"submissionStatus", "notSubmitted");
@@ -3365,6 +3380,7 @@ inline json::JsonObject HandleConfigUpdate(BridgeContext& ctx, const json::JsonO
     return rejected;
   }
   if (!sr.http_ok()) return UpstreamFailure(sr, "POST /api/config");
+  version_guard.unlock();
   json::JsonObject save_root;
   std::wstring new_revision;
   if (!ParseJsonObject(sr.body, save_root) ||
