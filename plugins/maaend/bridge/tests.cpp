@@ -833,6 +833,10 @@ void TestConfigUpdateConflicts(FakeUpstream& fake, maaend::BridgeContext& ctx) {
                               CommonUpdateArgs(fake, R"(,"taskEnabled":{"t1":false})"));
   CHECK(Str(duplicate, L"submissionStatus") == "notSubmitted");
   CHECK(fake.Count("POST /api/config") == before);
+  const auto another_patch = Call(ctx, "/config/update",
+                                  CommonUpdateArgs(fake, R"(,"taskEnabled":{"t1":false,"t2":true})"));
+  CHECK(Str(another_patch, L"submissionStatus") == "notSubmitted");
+  CHECK(fake.Count("POST /api/config") == before);
   fake.revision = revision + L"-fresh";
   const auto fresh = Call(ctx, "/config/update",
                           CommonUpdateArgs(fake, R"(,"taskEnabled":{"t1":false})"));

@@ -3338,7 +3338,8 @@ inline json::JsonObject HandleConfigUpdate(BridgeContext& ctx, const json::JsonO
   save.method = "POST";
   save.path = "/api/config";
   save.body = ToUtf8(save_body.Stringify());
-  const auto version_request = Sha256Hex(save.body);
+  // revision 绑定整份全局配置；拒绝后不能换补丁或入口重复使用同一快照。
+  const auto version_request = Sha256Hex(ToUtf8(snap.revision));
   std::unique_lock version_guard(ctx.config_rejection_mutex);
   if (std::find(ctx.rejected_config_requests.begin(), ctx.rejected_config_requests.end(),
                 version_request) != ctx.rejected_config_requests.end()) {
