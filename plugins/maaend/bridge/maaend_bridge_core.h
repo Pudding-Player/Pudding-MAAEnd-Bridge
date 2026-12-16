@@ -3086,6 +3086,8 @@ inline json::JsonObject HandleConfigUpdate(BridgeContext& ctx, const json::JsonO
   MutationRecord rec;
   rec.instance_id = instance_id_w;
   std::vector<std::string> changes;
+  bool order_changed = false, options_changed = false;
+  json::JsonArray changed_enabled_ids;
   std::wstring edited_id;
   if (edit != SelectionEdit::None) {
     auto state = FetchState(ctx);
@@ -3159,7 +3161,8 @@ inline json::JsonObject HandleConfigUpdate(BridgeContext& ctx, const json::JsonO
                        "taskOrder 必须是既有任务 id 的完整重排，不能新增或删除任务");
     }
     rec.new_order = new_order;
-    changes.push_back("adjusted task order");
+    order_changed = new_order != ids;
+    if (order_changed) changes.push_back("adjusted task order");
   } else {
     new_order = ids;
   }
@@ -3178,10 +3181,13 @@ inline json::JsonObject HandleConfigUpdate(BridgeContext& ctx, const json::JsonO
         return MakeError("unknown_task", "taskEnabled 引用了不存在的任务 id");
       }
       enabled_map[std::wstring(kv.Key())] = kv.Value().GetBoolean();
+      bool previous = false;
+      if (!TryGetBool(task_map.at(std::wstring(kv.Key())), L"enabled", previous) || previous != kv.Value().GetBoolean())
+        changed_enabled_ids.Append(json::JsonValue::CreateStringValue(kv.Key()));
     }
     if (enabled_map.empty()) return detail::ArgsError("taskEnabled 不能为空");
     rec.enabled = enabled_map;
-    changes.push_back("changed task enabled flags");
+    if (changed_enabled_ids.Size()) changes.push_back("changed task enabled flags");
   }
   // 7) optionValues
   std::map<std::wstring, std::map<std::wstring, json::JsonObject>> option_updates;
@@ -3251,11 +3257,12 @@ inline json::JsonObject HandleConfigUpdate(BridgeContext& ctx, const json::JsonO
           }
         }
         option_updates[std::wstring(tkv.Key())][std::wstring(okv.Key())] = normalized;
+        if (!existing_values.HasKey(okv.Key()) || !DeepEqual(existing_values.Lookup(okv.Key()), normalized)) options_changed = true;
       }
     }
     if (option_updates.empty()) return detail::ArgsError("optionValues 不能为空");
     rec.option_values = option_updates;
-    changes.push_back("updated declared option values");
+    if (options_changed) changes.push_back("updated declared option values");
   }
   // 8) 生成新配置（深拷贝后仅改允许字段）
   json::JsonObject next_config;
@@ -3366,7 +3373,14 @@ inline json::JsonObject HandleConfigUpdate(BridgeContext& ctx, const json::JsonO
   json::JsonObject verification;
   InsertStrUtf8(verification, L"status", verified ? "succeeded" : "unknown");
   InsertStrUtf8(verification, L"scope", "configuration");
+  InsertBool(verification, L"unchangedOutsideRequestedScope", verified);
+  if (edit == SelectionEdit::None) {
+    InsertBool(verification, L"orderUnchanged", verified && !order_changed);
+    InsertBool(verification, L"optionsUnchanged", verified && !options_changed);
+  }
   out.Insert(L"verification", verification);
+  out.Insert(L"changedEnabledTaskIds", changed_enabled_ids);
+  InsertBool(out, L"orderChanged", order_changed);
   if (!edited_id.empty()) InsertStr(out, L"selectedTaskId", edited_id);
   InsertStr(out, L"revision", new_revision);
   json::JsonArray ch;

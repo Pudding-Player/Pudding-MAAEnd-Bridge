@@ -646,7 +646,7 @@ void TestInvokeAgentStart(FakeUpstream& fake, maaend::BridgeContext& ctx) {
   JsonObject envs;
   CHECK(maaend::TryGetObject(body, L"pi_envs", envs));
   CHECK(Str(envs, L"PI_CLIENT_NAME") == "MXU");
-  CHECK(Str(envs, L"PI_INTERFACE_VERSION") == "v2.11.0");
+  CHECK(Str(envs, L"PI_INTERFACE_VERSION") == "v2.12.1");
   CHECK(Str(envs, L"PI_VERSION") == "v3.0.0-fixture");
   CHECK(Str(envs, L"PI_CLIENT_MAAFW_VERSION") == "v4.14.0");
   CHECK(Str(envs, L"PI_CLIENT_LANGUAGE") == "en_us");  // settings.language 非法值回退 en_us
@@ -965,6 +965,25 @@ void TestOptionsParse() {
   CHECK(custom && custom->upstream_port == 12702 && custom->port == 23199);
 }
 
+void TestNoopFieldsReportOnlyActualChanges() {
+  FakeUpstream fake;
+  maaend::BridgeOptions options;
+  maaend::BridgeContext ctx{&fake, &options};
+  const auto args = CommonUpdateArgs(fake, R"(,"taskOrder":["t1","t2","t3"],"taskEnabled":{"t1":false,"t2":false,"t3":true})");
+  const auto result = Call(ctx, "/config/update", args);
+  CHECK(result.GetNamedBoolean(L"ok"));
+  CHECK(result.GetNamedBoolean(L"verified"));
+  CHECK(!result.GetNamedBoolean(L"orderChanged"));
+  const auto verification = Sub(result, L"verification");
+  CHECK(verification.GetNamedBoolean(L"orderUnchanged"));
+  CHECK(verification.GetNamedBoolean(L"optionsUnchanged"));
+  CHECK(verification.GetNamedBoolean(L"unchangedOutsideRequestedScope"));
+  const auto changed = result.GetNamedArray(L"changedEnabledTaskIds");
+  CHECK(changed.Size() == 1 && changed.GetStringAt(0) == L"t1");
+  CHECK(result.GetNamedArray(L"changes").Size() == 1);
+  CHECK(fake.Count("POST /api/config") == 1);
+}
+
 }  // namespace
 
 // 阶段包装：任何异常都计数为失败并打印来源，不允许把进程带崩（0xC0000409
@@ -1027,6 +1046,7 @@ int main() {
     RUN_STAGE("TestStop", TestStop(fake, ctx));
     RUN_STAGE("TestConfigReadRedaction", TestConfigReadRedaction(fake, ctx));
     RUN_STAGE("TestConfigUpdateHappy", TestConfigUpdateHappy(fake, ctx));
+    RUN_STAGE("TestNoopFieldsReportOnlyActualChanges", TestNoopFieldsReportOnlyActualChanges());
     RUN_STAGE("TestConfigUpdateConflicts", TestConfigUpdateConflicts(fake, ctx));
     RUN_STAGE("TestConfigUpdateTaskRules", TestConfigUpdateTaskRules(fake, ctx));
     RUN_STAGE("TestConfigUpdateOptionSchema", TestConfigUpdateOptionSchema(fake, ctx));
