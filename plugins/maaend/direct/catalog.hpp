@@ -2,7 +2,9 @@
 
 #include "../bridge/winhttp_transport.h"
 #include "../bridge/generated/mcp_http.hpp"
-#include "native_host.hpp"
+#include "native_catalog.hpp"
+#include <cmath>
+#include <regex>
 
 namespace maaend::direct {
 using Obj = json::JsonObject;
@@ -31,7 +33,6 @@ inline constexpr wchar_t kReadArgs[] = LR"({
   },"required":["methodId"],"additionalProperties":false
 })";
 inline constexpr wchar_t kInvokeArgs[] = LR"({"type":"object","properties":{"methodId":{"type":"string"},"catalogVersion":{"type":"string"},"arguments":{"type":"object"}},"required":["methodId","catalogVersion","arguments"],"additionalProperties":false})";
-inline constexpr wchar_t kAttachArgs[] = LR"({"type":"object","properties":{"restart":{"type":"boolean","description":"允许插件在确认空闲后重新启动当前 MaaEnd，仅为该进程建立本体通道，不修改宿主文件。"}},"additionalProperties":false})";
 
 struct Tool {
   const char* name;
@@ -42,20 +43,83 @@ struct Tool {
 inline constexpr Tool kTools[] = {
     {"connection.status", "核对本机 MaaEnd 项目、版本与心跳。", kNoArgs},
     {"connection.connect", "连接本机正在运行的 MaaEnd 并核对项目和心跳。", kNoArgs},
-    {"connection.attach", "由插件建立 MaaEnd 本体连接，不需要宿主改源码。", kAttachArgs},
     {"connection.catalog", "按分组分页查看 MaaEnd 实时任务、选项和适配器工具。", kSearchArgs},
     {"connection.describe", "查看指定方法的来源、参数与可用条件。", kDescribeArgs},
     {"api.search", "按关键字、分组查找当前 MaaEnd 任务、选项和适配器契约。仅 callable 为真的方法可用 api.read 读取。", kSearchArgs},
     {"api.describe", "读取目录中的方法说明、参数及其声明来源。", kDescribeArgs},
     {"api.read", "只读查询 MaaEnd 状态、任务参数或选项声明。不能运行任务或更改配置。", kReadArgs},
-    {"api.invoke", "按真实宿主契约执行本体命令或适配器操作，不以既有 MCP 为范围。", kInvokeArgs},
+    {"api.invoke", "按当前可调用业务契约执行任务或配置操作；本体声明仅供发现。", kInvokeArgs},
 };
 
-inline bool KnownKeys(const Obj& args, const Obj& schema) {
-  const auto properties = schema.GetNamedObject(L"properties");
-  for (const auto& entry : args) if (!properties.HasKey(entry.Key())) return false;
+inline bool Matches(const json::IJsonValue& value, const Obj& schema, unsigned depth = 0) {
+  if (depth > 32) return false;
+  const auto equal = [](const json::IJsonValue& left, const json::IJsonValue& right) {
+    return left.ValueType() == right.ValueType() &&
+      (left.ValueType() == mcp::Type::Number ? left.GetNumber() == right.GetNumber() : left.Stringify() == right.Stringify());
+  };
+  for (const auto key : {L"oneOf", L"anyOf"}) {
+    Array variants;
+    if (TryGetArray(schema, key, variants)) {
+      unsigned matches = 0;
+      for (const auto& variant : variants) if (variant.ValueType() == mcp::Type::Object && Matches(value, variant.GetObject(), depth + 1)) ++matches;
+      if (key == std::wstring_view(L"oneOf") ? matches != 1 : matches == 0) return false;
+    }
+  }
+  if (schema.HasKey(L"const") && !equal(value, schema.Lookup(L"const"))) return false;
+  Array choices;
+  if (TryGetArray(schema, L"enum", choices)) {
+    bool found = false;
+    for (const auto& choice : choices) if (equal(value, choice)) found = true;
+    if (!found) return false;
+  }
+  auto type = schema.GetNamedString(L"type", L"");
+  const auto kind = value.ValueType();
+  if ((!type.empty() && type != L"object" && type != L"array" && type != L"string" && type != L"boolean" && type != L"integer" && type != L"number" && type != L"null") ||
+      (type == L"object" && kind != mcp::Type::Object) || (type == L"array" && kind != mcp::Type::Array) ||
+      (type == L"string" && kind != mcp::Type::String) || (type == L"boolean" && kind != mcp::Type::Boolean) ||
+      ((type == L"integer" || type == L"number") && kind != mcp::Type::Number) || (type == L"null" && kind != mcp::Type::Null)) return false;
+  if (kind == mcp::Type::Number) {
+    const auto number = value.GetNumber();
+    if (!std::isfinite(number) || (type == L"integer" && number != std::floor(number)) ||
+        (schema.HasKey(L"minimum") && number < schema.GetNamedNumber(L"minimum")) ||
+        (schema.HasKey(L"maximum") && number > schema.GetNamedNumber(L"maximum"))) return false;
+  }
+  if (kind == mcp::Type::String) {
+    const auto text = value.GetString();
+    if ((schema.HasKey(L"minLength") && text.size() < schema.GetNamedNumber(L"minLength")) ||
+        (schema.HasKey(L"maxLength") && text.size() > schema.GetNamedNumber(L"maxLength"))) return false;
+    if (schema.HasKey(L"pattern")) {
+      try { if (!std::regex_search(std::wstring(text), std::wregex(std::wstring(schema.GetNamedString(L"pattern"))))) return false; }
+      catch (const std::regex_error&) { return false; }
+    }
+  }
+  if (kind == mcp::Type::Array) {
+    const auto values = value.GetArray();
+    if ((schema.HasKey(L"minItems") && values.Size() < schema.GetNamedNumber(L"minItems")) ||
+        (schema.HasKey(L"maxItems") && values.Size() > schema.GetNamedNumber(L"maxItems"))) return false;
+    for (uint32_t i = 0; i < values.Size(); ++i) {
+      if (schema.HasKey(L"items") && !Matches(values.GetAt(i), schema.GetNamedObject(L"items"), depth + 1)) return false;
+      if (schema.GetNamedBoolean(L"uniqueItems", false)) for (uint32_t j = 0; j < i; ++j) if (equal(values.GetAt(i), values.GetAt(j))) return false;
+    }
+  }
+  if (kind == mcp::Type::Object) {
+    const auto object = value.GetObject();
+    const auto properties = schema.GetNamedObject(L"properties", Obj{});
+    for (const auto& key : schema.GetNamedArray(L"required", Array{})) if (!object.HasKey(key.GetString())) return false;
+    for (const auto& entry : object) {
+      if (properties.HasKey(entry.Key())) {
+        if (!Matches(entry.Value(), properties.GetNamedObject(entry.Key()), depth + 1)) return false;
+      } else if (schema.HasKey(L"additionalProperties")) {
+        const auto additional = schema.Lookup(L"additionalProperties");
+        if ((additional.ValueType() == mcp::Type::Boolean && !additional.GetBoolean()) ||
+            (additional.ValueType() == mcp::Type::Object && !Matches(entry.Value(), additional.GetObject(), depth + 1))) return false;
+      }
+    }
+  }
   return true;
 }
+
+inline bool KnownKeys(const Obj& args, const Obj& schema) { return Matches(args, schema); }
 
 inline std::wstring Field(const Obj& object, const wchar_t* key) {
   std::wstring value;
@@ -91,7 +155,7 @@ inline Obj Connection(BridgeContext& ctx) {
     const auto nativeHost=native::Fetch(ctx);
     InsertBool(result,L"nativeConnected",nativeHost.connected);
     InsertInt(result,L"nativeCommandCount",nativeHost.methods.Size());
-    InsertBool(result,L"requiresNativeReconnect",!nativeHost.connected);
+    InsertBool(result,L"nativeMetadataOnly",true);
     InsertBool(result,L"hostFilesChanged",false);
   }
   InsertStrUtf8(result, L"mode", "official-http");
@@ -159,7 +223,7 @@ inline std::vector<Method> Methods(const CatalogFetch& catalog, const native::Ho
   for (const auto& value : host.methods) {
     const auto method = value.GetObject();
     methods.push_back({Field(method,L"methodId"),Field(method,L"displayName"),L"本体 · " + Field(method,L"group"),
-      L"直接调用 Rust 宿主已登记命令，使用同一份运行对象和配置状态。",host.connected ? Reader::Native : Reader::None,method,Field(method,L"effect")});
+      L"发现宿主已登记的本体命令及来源；执行需使用对应业务契约。",Reader::None,method,Field(method,L"effect")});
   }
   return methods;
 }
@@ -180,8 +244,8 @@ inline Obj Summary(const Method& method, const CatalogFetch& catalog) {
   InsertBool(item, L"callable", method.reader != Reader::None);
   InsertStr(item, L"executionMode", method.effect == L"readOnly" ? L"api.read" : L"api.invoke");
   if (method.IsNative() && method.reader == Reader::None) {
-    InsertStr(item,L"unavailableReason",L"由插件建立 WebView2/Tauri 本体通道后即可调用，不需要修改宿主源码。");
-    InsertBool(item,L"requiresNativeAttach",true);
+    InsertStr(item,L"unavailableReason",L"该成员仅供发现，执行需使用已核对的业务契约。");
+    InsertBool(item,L"metadataOnly",true);
   }
   if (method.IsTool()) {
     const auto tool = Field(method.declaration.GetNamedObject(L"agentCall"), L"tool");
@@ -343,8 +407,7 @@ inline Obj Describe(const CatalogFetch& catalog, const Method& method, const Obj
 
 inline Obj Invoke(BridgeContext& ctx, const std::string& name, const Obj& args) {
   if (name == "connection.status") return Connection(ctx);
-  if (name == "connection.connect") return native::Attach(ctx,true);
-  if (name == "connection.attach") return native::Attach(ctx,args.GetNamedBoolean(L"restart",false));
+  if (name == "connection.connect") return Connection(ctx);
   const bool search = name == "connection.catalog" || name == "api.search";
   const auto id = Field(args, L"methodId");
   if (!search && (id.empty() || id.size() > 512))
@@ -366,7 +429,7 @@ inline Obj Invoke(BridgeContext& ctx, const std::string& name, const Obj& args) 
     if (name == "api.invoke" && Field(args,L"catalogVersion") != ToW(ApiVersion(catalog,host))) return MakeError("catalog_conflict","本体或配置目录已变化，请重新读取契约。");
     if (name != "api.read" && name != "api.invoke") return MakeError("invalid_request","未知调用入口");
     if (name == "api.read" && method.effect != L"readOnly") return MakeError("write_requires_invoke","此接口会改变宿主，请使用 api.invoke。");
-    if (method.reader == Reader::None) return MakeError("native_attach_required","需要由插件重新连接当前宿主以建立本体通道。");
+    if (method.reader == Reader::None) return native::Invoke(ctx,host,method.id,input);
     if (!KnownKeys(input, schema)) return MakeError("invalid_request", "参数不在当前方法的输入契约内。");
     switch (method.reader) {
       case Reader::Native: return native::Invoke(ctx,host,method.id,input);

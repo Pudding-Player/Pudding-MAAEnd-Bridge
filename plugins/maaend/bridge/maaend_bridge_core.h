@@ -2678,6 +2678,26 @@ inline json::JsonObject HandleInvoke(BridgeContext& ctx, const json::JsonObject&
   json::JsonObject verification;
   InsertStrUtf8(verification, L"status", "succeeded");
   InsertStrUtf8(verification, L"scope", "submission");
+  // 将接纳编号与同一实例的真实运行映射绑定后，才确认已经启动。
+  for (int attempt = 0; attempt < 5; ++attempt) {
+    const auto state = FetchState(ctx);
+    if (!state.ok) break;
+    json::JsonObject instance, run_state, mappings, statuses;
+    bool bound = InstanceExists(state, instance_id, instance) &&
+                 TryGetObject(instance, L"task_run_state", run_state) &&
+                 TryGetObject(run_state, L"mappings", mappings) &&
+                 TryGetObject(run_state, L"statuses", statuses);
+    bool observed = bound && InstanceBool(instance, L"is_running");
+    for (uint32_t index = 0; bound && index < task_ids.Size(); ++index) {
+      const auto key = std::to_wstring(static_cast<long long>(task_ids.GetAt(index).GetNumber()));
+      std::wstring selected, status;
+      bound = TryGetString(mappings, key.c_str(), selected) && selected == std::wstring(bound_ids.GetAt(index).GetString());
+      if (bound && TryGetString(statuses, selected.c_str(), status) &&
+          (status == L"running" || status == L"succeeded" || status == L"failed" || status == L"cancelled")) observed = true;
+    }
+    if (bound && observed) { InsertStrUtf8(verification, L"scope", "launch"); break; }
+    if (attempt < 4) Sleep(100);
+  }
   out.Insert(L"verification", verification);
   out.Insert(L"taskIds", task_ids);
   InsertStrUtf8(out, L"instanceId", instance_id);
@@ -2759,6 +2779,10 @@ inline json::JsonObject HandleTaskStop(BridgeContext& ctx, const json::JsonObjec
   InsertBool(out, L"accepted", true);
   InsertBool(out, L"stopped", stopped);
   InsertBool(out, L"verified", verified);
+  json::JsonObject verification;
+  InsertStrUtf8(verification, L"status", verified ? "succeeded" : "unknown");
+  InsertStrUtf8(verification, L"scope", "stop");
+  out.Insert(L"verification", verification);
   if (!poll_error.empty()) InsertStrUtf8(out, L"verifyNote", poll_error);
   if (verified) {
     if (final_inst.HasKey(L"task_run_state") &&
@@ -3339,6 +3363,10 @@ inline json::JsonObject HandleConfigUpdate(BridgeContext& ctx, const json::JsonO
   json::JsonObject out = MakeOk();
   InsertBool(out, L"applied", true);
   InsertBool(out, L"verified", verified);
+  json::JsonObject verification;
+  InsertStrUtf8(verification, L"status", verified ? "succeeded" : "unknown");
+  InsertStrUtf8(verification, L"scope", "configuration");
+  out.Insert(L"verification", verification);
   if (!edited_id.empty()) InsertStr(out, L"selectedTaskId", edited_id);
   InsertStr(out, L"revision", new_revision);
   json::JsonArray ch;
