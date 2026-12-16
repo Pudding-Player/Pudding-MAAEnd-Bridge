@@ -75,6 +75,7 @@ struct FakeUpstream final : public maaend::ITransport {
   bool run_network_error = false;
   bool stop_network_error = false;
   bool save_network_error = false;
+  int save_reject_status = 0;
   bool drop_task_array = false;
   bool drop_state_instances = false;
   bool scalar_config = false;
@@ -203,6 +204,9 @@ struct FakeUpstream final : public maaend::ITransport {
       return Reply(200, EffectiveConfigJson());
     }
     if (ex.path == "/api/config" && ex.method == "POST") {
+      if (save_reject_status) {
+        return Reply(save_reject_status, R"({"code":"conflict","message":"rejected without applying"})");
+      }
       JsonObject body;
       if (!maaend::ParseJsonObject(ex.body, body)) {
         return Reply(400, R"({"code":"invalid_config","message":"bad json"})");
@@ -810,6 +814,20 @@ void TestConfigUpdateConflicts(FakeUpstream& fake, maaend::BridgeContext& ctx) {
   CHECK(ErrorCode(unknown_key) == "invalid_request");
 
   CHECK(fake.Count("POST /api/config") == before);  // 冲突在写之前被拒绝
+
+  const auto original = fake.config.Stringify();
+  const auto revision = fake.revision;
+  for (const auto status : {400, 409, 428}) {
+    fake.save_reject_status = status;
+    const auto rejected = Call(ctx, "/config/update",
+                               CommonUpdateArgs(fake, R"(,"taskEnabled":{"t1":false})"));
+    CHECK(ErrorCode(rejected) == (status == 400 ? "upstream_rejected" : "revision_conflict"));
+    CHECK(Str(rejected, L"submissionStatus") == "notSubmitted");
+    CHECK(rejected.HasKey(L"executed") && !rejected.GetNamedBoolean(L"executed"));
+    CHECK(fake.config.Stringify() == original && fake.revision == revision);
+    CHECK(fake.Count("POST /api/config") == ++before);
+  }
+  fake.save_reject_status = 0;
 }
 
 void TestConfigUpdateTaskRules(FakeUpstream& fake, maaend::BridgeContext& ctx) {

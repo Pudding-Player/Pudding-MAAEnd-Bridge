@@ -213,7 +213,7 @@
     "path": "/task/stop",
     "name": "task.stop",
     "title": "MaaEnd 停止任务",
-    "description": "请求停止指定实例当前运行的任务并回读 is_running 与 task_run_state 核实是否真正停下；停止请求超时或响应丢失时返回 unknown，不自动重试。",
+    "description": "结束指定实例当前运行的任务，不能原位继续；仅用于用户明确要求停止、取消或结束，不得代替暂停。回读 is_running 与 task_run_state 核实是否停下；超时或响应丢失时返回 unknown，不自动重试。",
     "inputSchema": {
       "type": "object",
       "required": [

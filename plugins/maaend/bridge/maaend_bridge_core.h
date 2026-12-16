@@ -3351,12 +3351,18 @@ inline json::JsonObject HandleConfigUpdate(BridgeContext& ctx, const json::JsonO
     return err;
   }
   if (sr.status == 409 || sr.status == 428) {
-    return MakeError("revision_conflict",
-                     "上游判定版本冲突或缺少版本；请重新读取配置后再修改。");
+    auto rejected = MakeError("revision_conflict",
+                              "上游判定版本冲突或缺少版本，本次未保存。需要继续修改时先读取最新配置；用户要求遇冲突停止时不再提交。");
+    InsertStrUtf8(rejected, L"submissionStatus", "notSubmitted");
+    InsertBool(rejected, L"executed", false);
+    return rejected;
   }
   if (sr.status == 400) {
-    return MakeError("upstream_rejected",
-                     std::string("上游拒绝新配置：") + Excerpt(sr.body));
+    auto rejected = MakeError("upstream_rejected",
+                              std::string("上游拒绝新配置，本次未保存：") + Excerpt(sr.body));
+    InsertStrUtf8(rejected, L"submissionStatus", "notSubmitted");
+    InsertBool(rejected, L"executed", false);
+    return rejected;
   }
   if (!sr.http_ok()) return UpstreamFailure(sr, "POST /api/config");
   json::JsonObject save_root;
@@ -3508,8 +3514,10 @@ inline json::JsonObject DispatchOperation(BridgeContext& ctx, std::string_view p
 
 inline json::JsonObject SubmissionResult(json::JsonObject response) {
   if (response.HasKey(L"error")) {
-    InsertStrUtf8(response, L"submissionStatus", submission_possible ? "unknown" : "notSubmitted");
-    if (!submission_possible) InsertBool(response, L"executed", false);
+    if (!response.HasKey(L"submissionStatus"))
+      InsertStrUtf8(response, L"submissionStatus", submission_possible ? "unknown" : "notSubmitted");
+    if (response.GetNamedString(L"submissionStatus", L"") == L"notSubmitted")
+      InsertBool(response, L"executed", false);
   }
   return response;
 }
