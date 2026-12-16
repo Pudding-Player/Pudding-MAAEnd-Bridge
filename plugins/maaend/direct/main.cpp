@@ -29,7 +29,7 @@ mcp::HttpReply HandleLine(maaend::BridgeContext& ctx, const std::string& line) {
       }
       Obj args;
       if ((params.HasKey(L"arguments") && !maaend::TryGetObject(params, L"arguments", args)) ||
-          !maaend::direct::KnownKeys(args, Obj::Parse(tool.schema))) {
+          !maaend::direct::KnownKeys(args, name == "api.invoke" ? maaend::direct::InvokeSchema() : Obj::Parse(tool.schema))) {
         return mcp::Error(id, 200, -32602, "请检查工具的输入参数");
       }
       const auto result = maaend::SubmissionResult(maaend::direct::Invoke(ctx, name, args));
@@ -60,7 +60,7 @@ mcp::HttpReply HandleLine(maaend::BridgeContext& ctx, const std::string& line) {
         Obj tool;
         mcp::Text(tool, L"name", extra.name);
         mcp::Text(tool, L"description", extra.description);
-        tool.Insert(L"inputSchema", Obj::Parse(extra.schema));
+        tool.Insert(L"inputSchema", std::string_view(extra.name) == "api.invoke" ? maaend::direct::InvokeSchema() : Obj::Parse(extra.schema));
         tools.Append(tool);
       }
       reply.body = maaend::Stringify(envelope);

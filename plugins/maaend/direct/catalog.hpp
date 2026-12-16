@@ -51,6 +51,24 @@ inline constexpr Tool kTools[] = {
     {"api.invoke", "按当前可调用业务契约执行任务或配置操作；本体声明仅供发现。", kInvokeArgs},
 };
 
+inline Obj InvokeSchema() {
+  auto schema = Obj::Parse(kInvokeArgs);
+  Array ids, conditions;
+  for (const auto& value : Array::Parse(ToH(disclosure::kContracts))) {
+    const auto item = value.GetObject();
+    const auto effect = item.GetNamedString(L"effect", L"");
+    if (effect == L"readOnly" || effect == L"internalState") continue;
+    ids.Append(item.Lookup(L"id"));
+    auto condition = Obj::Parse(LR"({"if":{"properties":{"methodId":{}},"required":["methodId"]},"then":{"properties":{"arguments":{}}}})");
+    condition.GetNamedObject(L"if").GetNamedObject(L"properties").GetNamedObject(L"methodId").Insert(L"const", item.Lookup(L"id"));
+    condition.GetNamedObject(L"then").GetNamedObject(L"properties").Insert(L"arguments", item.GetNamedObject(L"agentCall").Lookup(L"inputSchema"));
+    conditions.Append(condition);
+  }
+  schema.GetNamedObject(L"properties").GetNamedObject(L"methodId").Insert(L"enum", ids);
+  schema.Insert(L"allOf", conditions);
+  return schema;
+}
+
 inline bool Matches(const json::IJsonValue& value, const Obj& schema, unsigned depth = 0) {
   if (depth > 32) return false;
   const auto equal = [](const json::IJsonValue& left, const json::IJsonValue& right) {
@@ -428,7 +446,8 @@ inline Obj Invoke(BridgeContext& ctx, const std::string& name, const Obj& args) 
     }
     if (name == "api.invoke" && Field(args,L"catalogVersion") != ToW(ApiVersion(catalog,host))) return MakeError("catalog_conflict","本体或配置目录已变化，请重新读取契约。");
     if (name != "api.read" && name != "api.invoke") return MakeError("invalid_request","未知调用入口");
-    if (name == "api.read" && method.effect != L"readOnly") return MakeError("write_requires_invoke","此接口会改变宿主，请使用 api.invoke。");
+    if (name == "api.read" && method.effect != L"readOnly") return MakeError("write_requires_invoke","此接口属于写入，本次读取未执行。只查询参数或用法请使用 api.describe；用户明确要求执行时才使用 api.invoke。");
+    if (name == "api.invoke" && method.effect == L"readOnly") return MakeError("read_requires_read","此接口只读，请使用 api.read；本次没有派发写入。");
     if (method.reader == Reader::None) return native::Invoke(ctx,host,method.id,input);
     if (!KnownKeys(input, schema)) return MakeError("invalid_request", "参数不在当前方法的输入契约内。");
     switch (method.reader) {
