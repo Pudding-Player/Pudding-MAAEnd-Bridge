@@ -11,6 +11,7 @@ namespace mcp = pudding::mcp;
 using Obj = maaend::json::JsonObject;
 
 mcp::HttpReply HandleLine(maaend::BridgeContext& ctx, const std::string& line) {
+  maaend::submission_possible = false;
   Obj request;
   if (!maaend::ParseJsonObject(line, request)) {
     return mcp::Error(nullptr, 400, -32700, "无效请求");
@@ -31,7 +32,7 @@ mcp::HttpReply HandleLine(maaend::BridgeContext& ctx, const std::string& line) {
           !maaend::direct::KnownKeys(args, Obj::Parse(tool.schema))) {
         return mcp::Error(id, 200, -32602, "请检查工具的输入参数");
       }
-      const auto result = maaend::direct::Invoke(ctx, name, args);
+      const auto result = maaend::SubmissionResult(maaend::direct::Invoke(ctx, name, args));
       return mcp::Result(id, mcp::ToolResult({200, maaend::SerializeResponse(result)}));
     }
     for (const auto& value : maaend::json::JsonArray::Parse(maaend::ToH(pudding::disclosure::kMcpBindings))) {

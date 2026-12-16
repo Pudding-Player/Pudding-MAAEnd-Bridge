@@ -984,6 +984,23 @@ void TestNoopFieldsReportOnlyActualChanges() {
   CHECK(fake.Count("POST /api/config") == 1);
 }
 
+void TestEmptyOptionalPatchAndUnsubmittedReceipt() {
+  FakeUpstream fake;
+  maaend::BridgeOptions options;
+  maaend::BridgeContext ctx{&fake, &options};
+  const auto valid = Call(ctx, "/config/update", CommonUpdateArgs(fake, R"(,"taskEnabled":{"t1":false},"optionValues":{})"));
+  CHECK(valid.GetNamedBoolean(L"ok"));
+  CHECK(fake.Count("POST /api/config") == 1);
+  const auto rejected = Call(ctx, "/config/update", CommonUpdateArgs(fake, R"(,"optionValues":{})"));
+  CHECK(Str(rejected, L"submissionStatus") == "notSubmitted");
+  CHECK(!rejected.GetNamedBoolean(L"executed"));
+  CHECK(fake.Count("POST /api/config") == 1);
+  fake.save_network_error = true;
+  const auto uncertain = Call(ctx, "/config/update", CommonUpdateArgs(fake, R"(,"taskEnabled":{"t1":true})"));
+  CHECK(Str(uncertain, L"submissionStatus") == "unknown");
+  CHECK(fake.Count("POST /api/config") == 2);
+}
+
 }  // namespace
 
 // 阶段包装：任何异常都计数为失败并打印来源，不允许把进程带崩（0xC0000409
@@ -1047,6 +1064,7 @@ int main() {
     RUN_STAGE("TestConfigReadRedaction", TestConfigReadRedaction(fake, ctx));
     RUN_STAGE("TestConfigUpdateHappy", TestConfigUpdateHappy(fake, ctx));
     RUN_STAGE("TestNoopFieldsReportOnlyActualChanges", TestNoopFieldsReportOnlyActualChanges());
+    RUN_STAGE("TestEmptyOptionalPatchAndUnsubmittedReceipt", TestEmptyOptionalPatchAndUnsubmittedReceipt());
     RUN_STAGE("TestConfigUpdateConflicts", TestConfigUpdateConflicts(fake, ctx));
     RUN_STAGE("TestConfigUpdateTaskRules", TestConfigUpdateTaskRules(fake, ctx));
     RUN_STAGE("TestConfigUpdateOptionSchema", TestConfigUpdateOptionSchema(fake, ctx));

@@ -466,6 +466,8 @@ struct BridgeContext {
   const BridgeOptions* options = nullptr;
 };
 
+inline thread_local bool submission_possible = false;
+
 struct UpstreamOutcome {
   // 以下三种互斥：network_error / redirect / 拿到 HTTP 状态。
   bool network_error = false;
@@ -478,6 +480,7 @@ struct UpstreamOutcome {
 
 inline UpstreamOutcome Upstream(BridgeContext& ctx, const HttpExchange& ex) {
   UpstreamOutcome out;
+  if (ex.method != "GET") submission_possible = true;
   HttpReply reply = ctx.transport->Request(ex);
   if (reply.network_error) {
     out.network_error = true;
@@ -3028,6 +3031,8 @@ inline json::JsonObject HandleConfigUpdate(BridgeContext& ctx, const json::JsonO
   bool has_order = args.HasKey(L"taskOrder");
   bool has_enabled = args.HasKey(L"taskEnabled");
   bool has_options = args.HasKey(L"optionValues");
+  if (has_options && (has_order || has_enabled) && args.Lookup(L"optionValues").ValueType() == json::JsonValueType::Object && !args.Lookup(L"optionValues").GetObject().Size()) has_options = false;
+  if (has_enabled && (has_order || has_options) && args.Lookup(L"taskEnabled").ValueType() == json::JsonValueType::Object && !args.Lookup(L"taskEnabled").GetObject().Size()) has_enabled = false;
   if (edit == SelectionEdit::None && !has_order && !has_enabled && !has_options) {
     return detail::ArgsError("至少提供 taskOrder/taskEnabled/optionValues 之一");
   }
@@ -3459,7 +3464,7 @@ inline json::JsonObject HandleHostInspect(BridgeContext& ctx, const json::JsonOb
   return d::Error("unknown_target", "仅支持已有后端 interface/config 的结构，不扫描端口或私有内存");
 }
 
-inline json::JsonObject Dispatch(BridgeContext& ctx, std::string_view path,
+inline json::JsonObject DispatchOperation(BridgeContext& ctx, std::string_view path,
                                  const json::JsonObject& args) {
   try {
     if (ctx.options->offline && path != "/health" && path != "/status" &&
@@ -3499,6 +3504,19 @@ inline json::JsonObject Dispatch(BridgeContext& ctx, std::string_view path,
   } catch (...) {
     return MakeError("internal_error", "未分类异常");
   }
+}
+
+inline json::JsonObject SubmissionResult(json::JsonObject response) {
+  if (response.HasKey(L"error")) {
+    InsertStrUtf8(response, L"submissionStatus", submission_possible ? "unknown" : "notSubmitted");
+    if (!submission_possible) InsertBool(response, L"executed", false);
+  }
+  return response;
+}
+
+inline json::JsonObject Dispatch(BridgeContext& ctx, std::string_view path, const json::JsonObject& args) {
+  submission_possible = false;
+  return SubmissionResult(DispatchOperation(ctx, path, args));
 }
 
 // 序列化并施加响应体上限；超限时返回错误负载。
