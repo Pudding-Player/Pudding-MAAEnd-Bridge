@@ -45,11 +45,29 @@ inline constexpr Tool kTools[] = {
     {"connection.connect", "连接本机正在运行的 MaaEnd 并核对项目和心跳。", kNoArgs},
     {"connection.catalog", "按分组分页查看 MaaEnd 实时任务、选项和适配器工具。", kSearchArgs},
     {"connection.describe", "查看指定方法的来源、参数与可用条件。", kDescribeArgs},
-    {"api.search", "按关键字、分组查找当前 MaaEnd 任务、选项和适配器契约。仅 callable 为真的方法可用 api.read 读取。", kSearchArgs},
+    {"api.search", "查找当前任务、启动入口、选项和工具。按 callable 与 executionMode 区分读取、执行和仅供发现的声明。", kSearchArgs},
     {"api.describe", "读取目录中的方法说明、参数及其声明来源。", kDescribeArgs},
     {"api.read", "只读查询 MaaEnd 状态、任务参数或选项声明。不能运行任务或更改配置。", kReadArgs},
     {"api.invoke", "按当前可调用业务契约执行任务或配置操作；本体声明仅供发现。", kInvokeArgs},
 };
+
+// 任务名和目录哈希由本次宿主声明绑定，实例与同名条目仍由调用方明确选择。
+inline Obj TaskStartSchema() {
+  for (const auto& value : Array::Parse(ToH(disclosure::kContracts))) {
+    const auto definition = value.GetObject();
+    if (definition.GetNamedString(L"id") != L"tool.invoke") continue;
+    auto schema = definition.GetNamedObject(L"agentCall").GetNamedObject(L"inputSchema");
+    auto fields = schema.GetNamedObject(L"properties");
+    fields.Remove(L"taskName");
+    fields.Remove(L"catalogHash");
+    Array required;
+    for (const auto& key : schema.GetNamedArray(L"required"))
+      if (key.GetString() != L"taskName" && key.GetString() != L"catalogHash") required.Append(key);
+    schema.Insert(L"required", required);
+    return schema;
+  }
+  throw std::logic_error("缺少任务启动契约");
+}
 
 inline Obj InvokeSchema() {
   auto schema = Obj::Parse(kInvokeArgs);
@@ -64,7 +82,14 @@ inline Obj InvokeSchema() {
     condition.GetNamedObject(L"then").GetNamedObject(L"properties").Insert(L"arguments", item.GetNamedObject(L"agentCall").Lookup(L"inputSchema"));
     conditions.Append(condition);
   }
-  schema.GetNamedObject(L"properties").GetNamedObject(L"methodId").Insert(L"enum", ids);
+  auto selector = Obj::Parse(LR"({"anyOf":[{},{"pattern":"^task\\..+\\.start$"}]})");
+  auto choices = selector.GetNamedArray(L"anyOf");
+  choices.GetAt(0).GetObject().Insert(L"enum", ids);
+  schema.GetNamedObject(L"properties").GetNamedObject(L"methodId").Insert(L"anyOf", choices);
+  auto task = Obj::Parse(LR"({"if":{"properties":{},"required":["methodId"]},"then":{"properties":{}}})");
+  task.GetNamedObject(L"if").GetNamedObject(L"properties").Insert(L"methodId", choices.GetAt(1));
+  task.GetNamedObject(L"then").GetNamedObject(L"properties").Insert(L"arguments", TaskStartSchema());
+  conditions.Append(task);
   schema.Insert(L"allOf", conditions);
   return schema;
 }
@@ -182,7 +207,7 @@ inline Obj Connection(BridgeContext& ctx) {
 }
 
 // 本目录只分派固定的读取操作。任务和选项 ID 仅用于精确匹配本次宿主声明。
-enum class Reader { Health, Task, Option, Status, Instances, Search, Describe, Tool, Native, None };
+enum class Reader { Health, Task, Start, Option, Status, Instances, Search, Describe, Tool, Native, None };
 struct Method {
   std::wstring id, title, group, summary;
   Reader reader;
@@ -205,6 +230,9 @@ inline std::vector<Method> Methods(const CatalogFetch& catalog, const native::Ho
                      L"核对当前项目、版本及服务心跳，读取任务与选项数量。", Reader::Health, Obj{}});
   Array tasks;
   if (TryGetArray(catalog.iface, L"task", tasks)) {
+    std::map<std::wstring, unsigned> names;
+    for (const auto& value : tasks)
+      if (value.ValueType() == mcp::Type::Object) ++names[Field(value.GetObject(), L"name")];
     for (const auto& value : tasks) {
       if (value.ValueType() != mcp::Type::Object) continue;
       const auto def = value.GetObject();
@@ -214,6 +242,11 @@ inline std::vector<Method> Methods(const CatalogFetch& catalog, const native::Ho
       methods.push_back({L"task." + name, Label(catalog, def, name), L"任务声明",
                          L"查看任务 " + name + L" 的适用范围和 " + std::to_wstring(count) +
                              L" 个直接选项，不启动任务。", Reader::Task, def});
+      if (name.size() <= 200 && names.at(name) == 1 && !names.contains(name + L".start")) {
+        methods.push_back({L"task." + name + L".start", Label(catalog, def, name), L"tasks",
+                           L"按实例已保存的配置启动单个任务 " + name + L"。同名选中条目须指定 selectedTaskId。",
+                           Reader::Start, def, L"gameWrite"});
+      }
     }
   }
   Obj options;
@@ -295,7 +328,7 @@ inline Obj Search(const CatalogFetch& catalog, const Obj& args, const native::Ho
       if (Lower(text).find(query) == std::wstring::npos) continue;
     }
     ++counts[method.group];
-    if (!group.empty() && group != method.group) continue;
+    if (!group.empty() && group != method.group && !(group == L"runtime" && method.IsNative())) continue;
     if (total++ < page.offset || items.Size() >= page.limit) continue;
     auto item=Summary(method,catalog); InsertStrUtf8(item,L"catalogVersion",ApiVersion(catalog,host)); items.Append(item);
   }
@@ -316,6 +349,7 @@ inline Obj Search(const CatalogFetch& catalog, const Obj& args, const native::Ho
 }
 
 inline Obj Schema(const Method& method) {
+  if (method.reader == Reader::Start) return TaskStartSchema();
   if (method.IsNative()) return method.declaration.GetNamedObject(L"inputSchema");
   if (method.IsTool()) return method.declaration.GetNamedObject(L"agentCall").GetNamedObject(L"inputSchema");
   if (method.reader == Reader::Option) {
@@ -395,6 +429,10 @@ inline Obj Describe(const CatalogFetch& catalog, const Method& method, const Obj
   }
   out.Insert(L"parameters", parameters);
   if (method.reader == Reader::Task) out.Insert(L"declaration", TaskParameters(catalog, method, Obj{}));
+  if (method.reader == Reader::Start) {
+    InsertStr(out, L"taskName", Field(method.declaration, L"name"));
+    InsertStr(out, L"declarationId", L"task." + Field(method.declaration, L"name"));
+  }
   if (method.reader == Reader::Option)
     out.Insert(L"declaration", DescribeOption(catalog, method.Key(), method.declaration, CatalogPage{}));
 
@@ -456,6 +494,11 @@ inline Obj Invoke(BridgeContext& ctx, const std::string& name, const Obj& args) 
         auto bindings=Array::Parse(ToH(disclosure::kMcpBindings));
         for (auto value:bindings) {auto binding=value.GetObject();if(Field(binding.GetNamedObject(L"tool"),L"name")==method.Key())return Dispatch(ctx,ToUtf8(Field(binding,L"path")),input);}
         return MakeError("not_found","本接口没有登记原生调用入口");
+      }
+      case Reader::Start: {
+        InsertStr(input, L"taskName", Field(method.declaration, L"name"));
+        InsertStrUtf8(input, L"catalogHash", catalog.hash);
+        return Dispatch(ctx, "/invoke", input);
       }
       case Reader::Task: return TaskParameters(catalog, method, input);
       case Reader::Option: {
