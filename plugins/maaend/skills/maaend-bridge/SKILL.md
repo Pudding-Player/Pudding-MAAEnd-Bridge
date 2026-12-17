@@ -8,6 +8,8 @@ userVisible: false
 ---
 # MaaEnd 使用约定
 
+查软件本身请优先用 api.search 的 host 分组。settings 从当前 ProjectInterface 生成。setting.<键>.get/set 精确绑定 instanceId 和 selectedTaskId，global.<键>.get/set 影响所有实例，不能相互替换。先读修订和选项声明，再以 baseRevision、当前条目的 catalogVersion 和按 inputSchema 构造的 value 保存。saved=false 表示没有已存值，实际运行还可能使用声明默认值。前置任务、控制器、资源和选项声明可独立查询，查看声明不会执行动作。
+
 用 api.search 的 group=tools 离线列出全部工具，按 registered.* 编号查 api.describe 后用 agentTool 直接调用。对 native.* 查看 transport、executionMode 和 inputSchema；hostInputSchema 是桌面原签名，不能代替插件参数。查询任务用本次框架任务编号和实例，不混用选中条目 ID。控制器连接、资源加载、执行器初始化分别核对。is_running 为真也可能在等待 Agent 注销，此时不能继续提交。清理历史、释放实例、确认等待请求均需用户明确要求。
 
 只问当前设置时，用 config.read 的脱敏快照按实例汇总任务、启停与选项，说明遮蔽范围后直接回答。任务声明和本体命令不提供当前设置值。只有用户问候选值、参数含义，或快照确实缺少所问字段，才继续查对应声明。

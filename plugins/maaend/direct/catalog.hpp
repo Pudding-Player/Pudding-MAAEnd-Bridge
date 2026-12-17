@@ -12,6 +12,7 @@ using Array = json::JsonArray;
 using Val = json::JsonValue;
 namespace mcp = pudding::mcp;
 namespace disclosure = pudding::disclosure;
+#include "host_settings.hpp"
 
 inline constexpr wchar_t kNoArgs[] = LR"({"type":"object","properties":{},"additionalProperties":false})";
 inline constexpr wchar_t kSearchArgs[] = LR"({
@@ -45,7 +46,7 @@ inline constexpr Tool kTools[] = {
     {"connection.connect", "连接本机正在运行的 MaaEnd 并核对项目和心跳。", kNoArgs},
     {"connection.catalog", "按分组分页查看 MaaEnd 实时任务、选项和适配器工具。", kSearchArgs},
     {"connection.describe", "查看指定方法的来源、参数与可用条件。", kDescribeArgs},
-    {"api.search", "group=tools 离线查全部已注册工具，按 tool 原名调用。省略分组查实时任务、启动入口、选项和命令，按 executionMode 选择调用方式。", kSearchArgs},
+    {"api.search", "默认或 group=host 检索宿主本次实时声明，tasks 查启动入口，settings 查选项读写。runtime 单独查看 MXU 桌面注册声明，tools 单独查插件工具。", kSearchArgs},
     {"api.describe", "读取目录中的方法说明、参数及其声明来源。", kDescribeArgs},
     {"api.read", "只读查询 MaaEnd 状态、任务参数或选项声明。不能运行任务或更改配置。", kReadArgs},
     {"api.invoke", "按当前目录版本执行可调用的任务、配置或宿主管理操作。先读取单项参数及影响，明确授权后提交一次。", kInvokeArgs},
@@ -91,7 +92,7 @@ inline Obj InvokeSchema() {
     condition.GetNamedObject(L"then").GetNamedObject(L"properties").Insert(L"arguments", item.GetNamedObject(L"agentCall").Lookup(L"inputSchema"));
     conditions.Append(condition);
   }
-  auto selector = Obj::Parse(LR"({"anyOf":[{},{"pattern":"^task\\..+\\.start$"}]})");
+  auto selector = Obj::Parse(LR"({"anyOf":[{},{"pattern":"^task\\..+\\.start$"},{"pattern":"^setting\\..+\\.set$"},{"pattern":"^global\\..+\\.set$"}]})");
   auto choices = selector.GetNamedArray(L"anyOf");
   choices.GetAt(0).GetObject().Insert(L"enum", ids);
   schema.GetNamedObject(L"properties").GetNamedObject(L"methodId").Insert(L"anyOf", choices);
@@ -99,6 +100,14 @@ inline Obj InvokeSchema() {
   task.GetNamedObject(L"if").GetNamedObject(L"properties").Insert(L"methodId", choices.GetAt(1));
   task.GetNamedObject(L"then").GetNamedObject(L"properties").Insert(L"arguments", TaskStartSchema());
   conditions.Append(task);
+  auto setting=Obj::Parse(task.Stringify());
+  setting.GetNamedObject(L"if").GetNamedObject(L"properties").Insert(L"methodId", choices.GetAt(2));
+  setting.GetNamedObject(L"then").GetNamedObject(L"properties").Insert(L"arguments", SettingSchema(true));
+  conditions.Append(setting);
+  auto global=Obj::Parse(task.Stringify());
+  global.GetNamedObject(L"if").GetNamedObject(L"properties").Insert(L"methodId", choices.GetAt(3));
+  global.GetNamedObject(L"then").GetNamedObject(L"properties").Insert(L"arguments", SettingSchema(true,true));
+  conditions.Append(global);
   schema.Insert(L"allOf", conditions);
   return schema;
 }
@@ -219,8 +228,8 @@ inline Obj Connection(BridgeContext& ctx) {
   return result;
 }
 
-// 本目录只分派固定的读取操作。任务和选项 ID 仅用于精确匹配本次宿主声明。
-enum class Reader { Health, Task, Start, Option, Status, Instances, Search, Describe, Tool, Native, None };
+// 目标只从本次宿主声明绑定，参数不能替换选项名或底层地址。
+enum class Reader { Health, Task, Start, Option, SettingRead, SettingWrite, Definition, Status, Instances, Search, Describe, Tool, Native, None };
 struct Method {
   std::wstring id, title, group, summary;
   Reader reader;
@@ -228,7 +237,13 @@ struct Method {
   std::wstring effect = L"readOnly";
   bool IsTool() const { return id.starts_with(L"tool."); }
   bool IsNative() const { return id.starts_with(L"native."); }
-  std::wstring Key() const { return id.substr(id.find(L'.') + 1); }
+  std::wstring Key() const {
+    if (reader == Reader::SettingRead || reader == Reader::SettingWrite) {
+      auto begin=id.find(L'.')+1;
+      return id.substr(begin,id.size()-begin-4);
+    }
+    return id.substr(id.find(L'.') + 1);
+  }
   std::wstring Source() const {
     if (IsTool()) return L"adapter:tools/list";
     if (IsNative()) return Field(declaration, L"source");
@@ -239,6 +254,29 @@ struct Method {
 
 inline std::vector<Method> Methods(const CatalogFetch& catalog, const native::Host& host) {
   std::vector<Method> methods;
+  std::set<std::wstring> owned;
+  auto collect = [&](const Obj& definition) {
+    for (const auto& key : StringArray(definition,L"option")) owned.insert(key);
+  };
+  for (const std::wstring kind : {L"controller",L"resource",L"pretask"}) {
+    const std::wstring group=kind==L"controller"?L"控制器":kind==L"resource"?L"资源":L"前置任务";
+    auto disclose = [&](const Obj& def) {
+      const auto id=Field(def,L"name");
+      if (id.empty()) return;
+      if (kind!=L"pretask") collect(def);
+      const auto title=Label(catalog,def,id);
+      auto text=ResolveLabel(catalog,Field(def,L"description"));
+      if (text.empty() || text.front()==L'$') text=title;
+      methods.push_back({kind+L"."+id,title,group,L"查看"+group+L"的适用范围和选项。"+text,Reader::Definition,def});
+    };
+    Array definitions;
+    Obj named;
+    if (TryGetArray(catalog.iface,kind,definitions)) {
+      for (const auto& v:definitions) if (v.ValueType()==mcp::Type::Object) disclose(v.GetObject());
+    } else if (TryGetObject(catalog.iface,kind,named)) {
+      for (const auto& v:named) if (v.Value().ValueType()==mcp::Type::Object) disclose(v.Value().GetObject());
+    }
+  }
   methods.push_back({L"connection.status", L"MaaEnd 连接状态", L"运行状态",
                      L"核对当前项目、版本及服务心跳，读取任务与选项数量。", Reader::Health, Obj{}});
   Array tasks;
@@ -251,25 +289,56 @@ inline std::vector<Method> Methods(const CatalogFetch& catalog, const native::Ho
       const auto def = value.GetObject();
       const auto name = Field(def, L"name");
       if (name.empty()) continue;
+      collect(def);
       const auto count = StringArray(def, L"option").size();
+      auto purpose=ResolveLabel(catalog,Field(def,L"description"));
+      if (purpose.empty() || purpose.front()==L'$') purpose=Label(catalog,def,name);
       methods.push_back({L"task." + name, Label(catalog, def, name), L"任务声明",
                          L"查看任务 " + name + L" 的适用范围和 " + std::to_wstring(count) +
-                             L" 个直接选项，不启动任务。", Reader::Task, def});
+                             L" 个直接选项，不启动任务。"+purpose, Reader::Task, def});
       if (name.size() <= 200 && names.at(name) == 1 && !names.contains(name + L".start")) {
         methods.push_back({L"task." + name + L".start", Label(catalog, def, name), L"tasks",
-                           L"按实例已保存的配置启动单个任务 " + name + L"。同名选中条目须指定 selectedTaskId。",
+                           L"按实例已保存的配置启动单个任务 " + name + L"。同名选中条目须指定 selectedTaskId。"+purpose,
                            Reader::Start, def, L"gameWrite"});
       }
     }
   }
   Obj options;
   if (TryGetObject(catalog.iface, L"option", options)) {
+    auto global=StringArray(catalog.iface,L"global_option");
+    // 先沿声明的所有分支计算可达范围，再由读取或保存时的具体实例收窄。
+    std::vector<std::wstring> pending(owned.begin(),owned.end());
+    while (!pending.empty()) {
+      auto key=std::move(pending.back()); pending.pop_back();
+      Obj definition;
+      if (!TryGetObject(options,key,definition)) continue;
+      for (auto choice:definition.GetNamedArray(L"cases",Array{})) {
+        if (choice.ValueType()!=mcp::Type::Object) continue;
+        for (auto child:StringArray(choice.GetObject(),L"option"))
+          if (owned.insert(child).second) pending.push_back(child);
+      }
+    }
     for (const auto& entry : options) {
       if (entry.Value().ValueType() != mcp::Type::Object || entry.Key().empty()) continue;
       const std::wstring key(entry.Key());
       const auto def = entry.Value().GetObject();
+      const auto title=Label(catalog,def,key);
+      auto purpose=ResolveLabel(catalog,Field(def,L"description"));
+      if (purpose.empty() || purpose.front()==L'$') purpose=title;
+      if (key.size()<=500 && std::find(global.begin(),global.end(),key)!=global.end()) {
+        methods.push_back({L"global."+key+L".get",title,L"settings",
+          L"读取适用于所有实例的「"+title+L"」与修订。"+purpose,Reader::SettingRead,def});
+        if (OptionShape(def)) methods.push_back({L"global."+key+L".set",title,L"settings",
+          L"更改所有实例共用的「"+title+L"」，按修订保存并回读。"+purpose,Reader::SettingWrite,def,L"localWrite"});
+      }
+      if (key.size()<=500 && owned.contains(key)) {
+        methods.push_back({L"setting."+key+L".get",title,L"settings",
+          L"读取所选任务条目中「"+title+L"」的已保存值和修订。"+purpose, Reader::SettingRead,def});
+        if (OptionShape(def)) methods.push_back({L"setting."+key+L".set",title,L"settings",
+          L"仅修改所选条目的「"+title+L"」，按当前修订保存并回读。"+purpose,Reader::SettingWrite,def,L"localWrite"});
+      }
       methods.push_back({L"option." + key, Label(catalog, def, key), L"选项声明",
-                         L"查看 " + key + L" 的 " + EffectiveOptionType(def) + L" 类型约束和关联任务。",
+                         L"查看 " + key + L" 的 " + EffectiveOptionType(def) + L" 类型约束和关联任务。"+purpose,
                          Reader::Option, def});
     }
   }
@@ -340,6 +409,8 @@ inline Obj Search(const CatalogFetch& catalog, const Obj& args, const native::Ho
   unsigned total = 0;
   Array items, groups;
   for (const auto& method : Methods(catalog, host)) {
+    const bool hostOnly=group.empty() || group==L"host";
+    if (hostOnly && (method.IsTool() || method.IsNative() || method.reader==Reader::Health)) continue;
     if (!query.empty()) {
       auto text = method.id + L" " + method.title + L" " + method.summary + L" " + method.group;
       if (!method.IsTool()) {
@@ -349,7 +420,7 @@ inline Obj Search(const CatalogFetch& catalog, const Obj& args, const native::Ho
       if (Lower(text).find(query) == std::wstring::npos) continue;
     }
     ++counts[method.group];
-    if (!group.empty() && group != method.group && !(group == L"runtime" && method.IsNative())) continue;
+    if (!hostOnly && group != method.group && !(group == L"runtime" && method.IsNative())) continue;
     if (total++ < page.offset || items.Size() >= page.limit) continue;
     auto item=Summary(method,catalog); InsertStrUtf8(item,L"catalogVersion",ApiVersion(catalog,host)); items.Append(item);
   }
@@ -370,6 +441,12 @@ inline Obj Search(const CatalogFetch& catalog, const Obj& args, const native::Ho
 }
 
 inline Obj Schema(const Method& method) {
+  if (method.reader == Reader::SettingRead) return SettingSchema(false,method.id.starts_with(L"global."));
+  if (method.reader == Reader::SettingWrite) {
+    auto schema=SettingSchema(true,method.id.starts_with(L"global."));
+    schema.GetNamedObject(L"properties").Insert(L"value",OptionShape(method.declaration));
+    return schema;
+  }
   if (method.reader == Reader::Start) return TaskStartSchema();
   if (method.IsNative()) return method.declaration.GetNamedObject(L"inputSchema");
   if (method.IsTool()) return method.declaration.GetNamedObject(L"agentCall").GetNamedObject(L"inputSchema");
@@ -454,11 +531,17 @@ inline Obj Describe(const CatalogFetch& catalog, const Method& method, const Obj
   }
   out.Insert(L"parameters", parameters);
   if (method.reader == Reader::Task) out.Insert(L"declaration", TaskParameters(catalog, method, Obj{}));
+  if (method.reader == Reader::Definition) {
+    Obj declaration;
+    for (auto key : {L"name",L"type",L"controller",L"resource",L"option",L"permission_required"})
+      if (method.declaration.HasKey(key)) declaration.Insert(key,method.declaration.Lookup(key));
+    out.Insert(L"declaration",declaration);
+  }
   if (method.reader == Reader::Start) {
     InsertStr(out, L"taskName", Field(method.declaration, L"name"));
     InsertStr(out, L"declarationId", L"task." + Field(method.declaration, L"name"));
   }
-  if (method.reader == Reader::Option)
+  if (method.reader == Reader::Option || method.reader == Reader::SettingRead || method.reader == Reader::SettingWrite)
     out.Insert(L"declaration", DescribeOption(catalog, method.Key(), method.declaration, CatalogPage{}));
 
   Obj guide, output;
@@ -570,6 +653,10 @@ inline Obj Invoke(BridgeContext& ctx, const std::string& name, const Obj& args) 
     if (method.reader == Reader::None) return MakeError("desktop_only","该命令没有对应的本机服务执行契约。");
     if (!KnownKeys(input, schema)) return MakeError("invalid_request", "参数不在当前方法的输入契约内。");
     switch (method.reader) {
+      case Reader::SettingRead:
+      case Reader::SettingWrite:
+        if (method.id.starts_with(L"global.")) return GlobalSetting(ctx,catalog,method.Key(),method.declaration,input,method.reader==Reader::SettingWrite);
+        return Setting(ctx,catalog,method.Key(),method.declaration,input,method.reader==Reader::SettingWrite);
       case Reader::Native: return native::Invoke(ctx,host,method.id,input);
       case Reader::Tool: {
         auto bindings=Array::Parse(ToH(disclosure::kMcpBindings));
@@ -582,6 +669,7 @@ inline Obj Invoke(BridgeContext& ctx, const std::string& name, const Obj& args) 
         return Dispatch(ctx, "/invoke", input);
       }
       case Reader::Task: return TaskParameters(catalog, method, input);
+      case Reader::Definition: return Describe(catalog,method,schema).GetNamedObject(L"declaration");
       case Reader::Option: {
         CatalogPage page;
         if (!page.Parse(input, 30)) return MakeError("invalid_request", "请检查选项分页范围。");
