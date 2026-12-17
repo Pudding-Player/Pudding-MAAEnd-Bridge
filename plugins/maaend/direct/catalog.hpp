@@ -45,10 +45,10 @@ inline constexpr Tool kTools[] = {
     {"connection.connect", "连接本机正在运行的 MaaEnd 并核对项目和心跳。", kNoArgs},
     {"connection.catalog", "按分组分页查看 MaaEnd 实时任务、选项和适配器工具。", kSearchArgs},
     {"connection.describe", "查看指定方法的来源、参数与可用条件。", kDescribeArgs},
-    {"api.search", "查找当前任务、启动入口、选项和工具。按 callable 与 executionMode 区分读取、执行和仅供发现的声明。", kSearchArgs},
+    {"api.search", "group=tools 离线查全部已注册工具，按 tool 原名调用。省略分组查实时任务、启动入口、选项和命令，按 executionMode 选择调用方式。", kSearchArgs},
     {"api.describe", "读取目录中的方法说明、参数及其声明来源。", kDescribeArgs},
     {"api.read", "只读查询 MaaEnd 状态、任务参数或选项声明。不能运行任务或更改配置。", kReadArgs},
-    {"api.invoke", "按当前可调用业务契约执行任务或配置操作；本体声明仅供发现。", kInvokeArgs},
+    {"api.invoke", "按当前目录版本执行可调用的任务、配置或宿主管理操作。先读取单项参数及影响，明确授权后提交一次。", kInvokeArgs},
 };
 
 // 任务名和目录哈希由本次宿主声明绑定，实例与同名条目仍由调用方明确选择。
@@ -72,6 +72,15 @@ inline Obj TaskStartSchema() {
 inline Obj InvokeSchema() {
   auto schema = Obj::Parse(kInvokeArgs);
   Array ids, conditions;
+  for (const auto& value : Array::Parse(ToH(kMaaNativeCommands))) {
+    const auto item = value.GetObject();
+    if (!item.GetNamedBoolean(L"callable", false) || item.GetNamedString(L"effect") == L"readOnly") continue;
+    ids.Append(item.Lookup(L"methodId"));
+    auto condition = Obj::Parse(LR"({"if":{"properties":{"methodId":{}},"required":["methodId"]},"then":{"properties":{"arguments":{}}}})");
+    condition.GetNamedObject(L"if").GetNamedObject(L"properties").GetNamedObject(L"methodId").Insert(L"const", item.Lookup(L"methodId"));
+    condition.GetNamedObject(L"then").GetNamedObject(L"properties").Insert(L"arguments", item.Lookup(L"inputSchema"));
+    conditions.Append(condition);
+  }
   for (const auto& value : Array::Parse(ToH(disclosure::kContracts))) {
     const auto item = value.GetObject();
     const auto effect = item.GetNamedString(L"effect", L"");
@@ -196,9 +205,13 @@ inline Obj Connection(BridgeContext& ctx) {
   InsertBool(result, L"connected", alive);
   if (alive) {
     const auto nativeHost=native::Fetch(ctx);
-    InsertBool(result,L"nativeConnected",nativeHost.connected);
+    unsigned mapped = 0;
+    for (const auto& method : nativeHost.methods)
+      if (method.GetObject().GetNamedBoolean(L"callable", false)) ++mapped;
+    InsertBool(result,L"nativeConnected",false);
     InsertInt(result,L"nativeCommandCount",nativeHost.methods.Size());
-    InsertBool(result,L"nativeMetadataOnly",true);
+    InsertInt(result,L"nativeMappedCount",mapped);
+    InsertBool(result,L"nativeMetadataOnly",mapped == 0);
     InsertBool(result,L"hostFilesChanged",false);
   }
   InsertStrUtf8(result, L"mode", "official-http");
@@ -274,13 +287,14 @@ inline std::vector<Method> Methods(const CatalogFetch& catalog, const native::Ho
   for (const auto& value : host.methods) {
     const auto method = value.GetObject();
     methods.push_back({Field(method,L"methodId"),Field(method,L"displayName"),L"本体 · " + Field(method,L"group"),
-      L"发现宿主已登记的本体命令及来源；执行需使用对应业务契约。",Reader::None,method,Field(method,L"effect")});
+      Field(method,L"summary"),method.GetNamedBoolean(L"callable",false) ? Reader::Native : Reader::None,
+      method,Field(method,L"effect")});
   }
   return methods;
 }
 
 inline std::string ApiVersion(const CatalogFetch& catalog, const native::Host& host) {
-  return Sha256Hex(catalog.hash + disclosure::kContractVersion + host.version + (host.connected ? "connected" : "declared"));
+  return Sha256Hex(catalog.hash + disclosure::kContractVersion + host.version);
 }
 
 inline Obj Summary(const Method& method, const CatalogFetch& catalog) {
@@ -293,10 +307,17 @@ inline Obj Summary(const Method& method, const CatalogFetch& catalog) {
   InsertStr(item, L"source", method.Source());
   InsertStrUtf8(item, L"catalogVersion", catalog.hash);
   InsertBool(item, L"callable", method.reader != Reader::None);
-  InsertStr(item, L"executionMode", method.effect == L"readOnly" ? L"api.read" : L"api.invoke");
+  InsertStr(item, L"executionMode", method.reader == Reader::None ? L"metadata" :
+      method.effect == L"readOnly" ? L"api.read" : L"api.invoke");
   if (method.IsNative() && method.reader == Reader::None) {
-    InsertStr(item,L"unavailableReason",L"该成员仅供发现，执行需使用已核对的业务契约。");
+    InsertStr(item,L"unavailableReason",L"仅在桌面进程内注册，当前本机服务没有对应执行契约。");
+    if (method.declaration.HasKey(L"relatedMethod")) item.Insert(L"relatedMethod",method.declaration.Lookup(L"relatedMethod"));
     InsertBool(item,L"metadataOnly",true);
+  }
+  if (method.reader == Reader::Native) {
+    InsertStr(item,L"transport",L"official-http");
+    InsertBool(item,L"metadataOnly",false);
+    if (method.declaration.HasKey(L"relatedMethod")) item.Insert(L"relatedMethod",method.declaration.Lookup(L"relatedMethod"));
   }
   if (method.IsTool()) {
     const auto tool = Field(method.declaration.GetNamedObject(L"agentCall"), L"tool");
@@ -414,6 +435,10 @@ inline Array Lines(const std::wstring& line) {
 inline Obj Describe(const CatalogFetch& catalog, const Method& method, const Obj& schema) {
   auto out = Summary(method, catalog);
   out.Insert(L"inputSchema", schema);
+  if (method.IsNative()) {
+    for (const auto key : {L"hostSummary",L"hostInputSchema",L"returnType"})
+      if (method.declaration.HasKey(key)) out.Insert(key,method.declaration.Lookup(key));
+  }
   InsertStr(out, L"hostVersion", catalog.project_version);
   const auto required = StringArray(schema, L"required");
   Array parameters;
@@ -439,7 +464,8 @@ inline Obj Describe(const CatalogFetch& catalog, const Method& method, const Obj
   Obj guide, output;
   InsertStr(guide, L"title", method.title);
   InsertStr(guide, L"purpose", method.summary);
-  InsertStr(guide, L"documentationSource", method.IsTool() ? L"MaaEnd 适配器工具契约" : L"MaaEnd 实时接口声明");
+  InsertStr(guide, L"documentationSource", method.IsNative() ? L"MXU 桌面命令注册表与本机服务源码" :
+      method.IsTool() ? L"MaaEnd 适配器工具契约" : L"MaaEnd 实时接口声明");
   InsertStr(guide, L"sourceReference", method.Source());
   const bool readable = method.reader != Reader::None;
   const bool writes = method.effect != L"readOnly";
@@ -448,7 +474,7 @@ inline Obj Describe(const CatalogFetch& catalog, const Method& method, const Obj
                                                 : Field(out, L"unavailableReason")));
   guide.Insert(L"sideEffects", Lines(writes ? L"此专用工具可能改变状态，须按原工具的权限和参数执行。"
                                              : L"此查询不会修改配置或启动任务。"));
-  InsertStr(guide, L"resultMeaning", readable ? L"返回所查询的状态或声明，任务声明不代表任务已经运行。"
+  InsertStr(guide, L"resultMeaning", readable ? (writes ? L"按该入口的回执范围核对，任务受理后还需关联本次运行记录。" : L"返回所查询的状态或声明，任务声明不代表任务已经运行。")
                                              : L"目录只展示契约，执行结果以专用工具的回执为准。");
   InsertStr(guide, L"verification", L"软件更新或选项发生变化后，重新读取目录核对版本和参数。");
   InsertStr(guide, L"rollback", writes ? L"更改前请核实原工具支持的恢复方式。" : L"无需恢复。");
@@ -461,11 +487,66 @@ inline Obj Describe(const CatalogFetch& catalog, const Method& method, const Obj
   return out;
 }
 
+// 由与 tools/list 相同的声明生成，可以在未连接前发现并读取完整工具契约。
+inline Obj Registered(const Obj& args, bool search) {
+  CatalogPage page;
+  if (search && !page.Parse(args, 25)) return MakeError("invalid_request", "请检查分页范围。");
+  const auto query = Lower(Field(args, L"query"));
+  const auto requested = Field(args, L"methodId");
+  const auto policies = Obj::Parse(ToH(disclosure::kToolPolicies));
+  unsigned total = 0;
+  Array items;
+  Obj detail{nullptr};
+  auto append = [&](const std::wstring& name, const std::wstring& title, const std::wstring& description, const Obj& schema) {
+    const auto id = L"registered." + name;
+    if (search ? Lower(id + L" " + title + L" " + description).find(query) == std::wstring::npos : id != requested) return;
+    if (search && (total++ < page.offset || items.Size() >= page.limit)) return;
+    Obj entry;
+    InsertStr(entry,L"methodId",id);
+    InsertStr(entry,L"tool",name);
+    InsertStr(entry,L"agentTool",L"plugin.maaend." + name);
+    InsertStr(entry,L"summary",description);
+    InsertStr(entry,L"displayName",title.empty() ? name : title);
+    InsertStr(entry,L"group",L"tools");
+    InsertStr(entry,L"source",L"tools/list");
+    InsertStr(entry,L"executionMode",L"tools/call");
+    InsertBool(entry,L"callable",true);
+    const auto policy = policies.GetNamedObject(name);
+    entry.Insert(L"effect",policy.Lookup(L"effect"));
+    if (!search) {
+      entry.Insert(L"policy",policy);
+      entry.Insert(L"inputSchema",schema);
+      Obj guide;
+      InsertStr(guide,L"purpose",description);
+      InsertStr(guide,L"sourceReference",L"tools/list");
+      InsertStr(guide,L"verification",Field(policy,L"effect")==L"readOnly" ?
+          L"查询仅证明当次读取的内容。用实例、修订和时间区分不同来源。" :
+          L"按本次工具契约核对提交与回读，结果未知时禁止重发。");
+      entry.Insert(L"guide",guide);
+      detail=entry;
+    } else items.Append(entry);
+  };
+  for (auto value : Array::Parse(ToH(disclosure::kMcpBindings))) {
+    const auto tool = value.GetObject().GetNamedObject(L"tool");
+    append(Field(tool,L"name"),Field(tool,L"title"),Field(tool,L"description"),tool.GetNamedObject(L"inputSchema"));
+  }
+  for (const auto& tool : kTools)
+    append(ToW(tool.name),L"",ToW(tool.description),std::string_view(tool.name)=="api.invoke" ? InvokeSchema() : Obj::Parse(tool.schema));
+  if (!search) return detail ? detail : MakeError("not_found","没有登记这个工具。");
+  auto result=MakeOk();
+  page.Describe(result,total,items.Size());
+  result.Insert(L"items",items);
+  return result;
+}
+
 inline Obj Invoke(BridgeContext& ctx, const std::string& name, const Obj& args) {
   if (name == "connection.status") return Connection(ctx);
   if (name == "connection.connect") return Connection(ctx);
   const bool search = name == "connection.catalog" || name == "api.search";
   const auto id = Field(args, L"methodId");
+  if ((search && Field(args,L"group")==L"tools") ||
+      ((name=="api.describe" || name=="connection.describe") && id.starts_with(L"registered.")))
+    return Registered(args, search);
   if (!search && (id.empty() || id.size() > 512))
     return MakeError("invalid_request", "请输入当前目录中的方法 ID。");
   Obj input;
@@ -486,7 +567,7 @@ inline Obj Invoke(BridgeContext& ctx, const std::string& name, const Obj& args) 
     if (name != "api.read" && name != "api.invoke") return MakeError("invalid_request","未知调用入口");
     if (name == "api.read" && method.effect != L"readOnly") return MakeError("write_requires_invoke","此接口属于写入，本次读取未执行。只查询参数或用法请使用 api.describe；用户明确要求执行时才使用 api.invoke。");
     if (name == "api.invoke" && method.effect == L"readOnly") return MakeError("read_requires_read","此接口只读，请使用 api.read；本次没有派发写入。");
-    if (method.reader == Reader::None) return native::Invoke(ctx,host,method.id,input);
+    if (method.reader == Reader::None) return MakeError("desktop_only","该命令没有对应的本机服务执行契约。");
     if (!KnownKeys(input, schema)) return MakeError("invalid_request", "参数不在当前方法的输入契约内。");
     switch (method.reader) {
       case Reader::Native: return native::Invoke(ctx,host,method.id,input);

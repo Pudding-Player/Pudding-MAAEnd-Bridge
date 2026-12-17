@@ -12,6 +12,10 @@
 
 使用 `api.search` 按 `group=tasks` 读取当前任务启动入口。每个唯一任务的 `task.<任务名>.start` 绑定本次任务名和目录哈希，沿用原单项执行的实例检查、选中条目核对和回执。`task.<任务名>` 仍为只读声明。分组 `runtime` 可查版本登记表中的本体声明。
 
+在 `api.search` 指定 `group=tools` 可离线查看所有注册工具。`registered.*` 的详情返回原始工具名、使用说明、参数约束与执行策略，按 `tools/call` 直接调用。
+
+本体命令的业务说明维护在 `direct/command-guides.json`。有本机服务映射的命令经 `api.read` 或 `api.invoke` 分派，任务、队列和配置保存仍经过现有的实例、版本及选项校验。使用 `inputSchema` 作为实际参数，`hostInputSchema` 仅用于对照桌面原签名。设备发现返回最多 50 项摘要，套接字只显示编号。实例管理只对已有配置和当前空闲实例开放，要求明确授权。未映射的声明标为 `metadataOnly`。
+
 生产提供者不创建调试端口、系统网络规则或宿主监视进程。
 
 构建入口为 `direct/build.cmd`，标准输出可由 `PUDDING_BUILD_OUTPUT` 指定。原有 HTTP 诊断桥源码保留，正式插件使用自身的 stdio 提供者。
