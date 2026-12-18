@@ -3,6 +3,7 @@
 #include "../bridge/winhttp_transport.h"
 #include "../bridge/generated/mcp_http.hpp"
 #include "native_catalog.hpp"
+#include "generated/config_fields.hpp"
 #include <cmath>
 #include <regex>
 
@@ -46,7 +47,7 @@ inline constexpr Tool kTools[] = {
     {"connection.connect", "连接本机正在运行的 MaaEnd 并核对项目和心跳。", kNoArgs},
     {"connection.catalog", "按分组分页查看 MaaEnd 实时任务、选项和适配器工具。", kSearchArgs},
     {"connection.describe", "查看指定方法的来源、参数与可用条件。", kDescribeArgs},
-    {"api.search", "默认或 group=host 检索宿主本次实时声明，tasks 查启动入口，settings 查选项读写。runtime 单独查看 MXU 桌面注册声明，tools 单独查插件工具。", kSearchArgs},
+    {"api.search", "默认或 group=host 检索宿主本次声明及设置，tasks 查启动入口，settings 查全部设置，appSettings 与 instanceSettings 分别查应用及实例设置。runtime 单独查看 MXU 桌面命令，tools 查插件工具。", kSearchArgs},
     {"api.describe", "读取目录中的方法说明、参数及其声明来源。", kDescribeArgs},
     {"api.read", "只读查询 MaaEnd 状态、任务参数或选项声明。不能运行任务或更改配置。", kReadArgs},
     {"api.invoke", "按当前目录版本执行可调用的任务、配置或宿主管理操作。先读取单项参数及影响，明确授权后提交一次。", kInvokeArgs},
@@ -92,7 +93,7 @@ inline Obj InvokeSchema() {
     condition.GetNamedObject(L"then").GetNamedObject(L"properties").Insert(L"arguments", item.GetNamedObject(L"agentCall").Lookup(L"inputSchema"));
     conditions.Append(condition);
   }
-  auto selector = Obj::Parse(LR"({"anyOf":[{},{"pattern":"^task\\..+\\.start$"},{"pattern":"^setting\\..+\\.set$"},{"pattern":"^global\\..+\\.set$"}]})");
+  auto selector = Obj::Parse(LR"({"anyOf":[{},{"pattern":"^task\\..+\\.start$"},{"pattern":"^setting\\..+\\.set$"},{"pattern":"^global\\..+\\.set$"},{"pattern":"^(app|instance|project)\\.settings\\..+\\.set$"}]})");
   auto choices = selector.GetNamedArray(L"anyOf");
   choices.GetAt(0).GetObject().Insert(L"enum", ids);
   schema.GetNamedObject(L"properties").GetNamedObject(L"methodId").Insert(L"anyOf", choices);
@@ -125,6 +126,12 @@ inline bool Matches(const json::IJsonValue& value, const Obj& schema, unsigned d
       for (const auto& variant : variants) if (variant.ValueType() == mcp::Type::Object && Matches(value, variant.GetObject(), depth + 1)) ++matches;
       if (key == std::wstring_view(L"oneOf") ? matches != 1 : matches == 0) return false;
     }
+  }
+  for (const auto& variant : schema.GetNamedArray(L"allOf", Array{}))
+    if (!Matches(value, variant.GetObject(), depth + 1)) return false;
+  if (schema.HasKey(L"if")) {
+    const auto branch = Matches(value, schema.GetNamedObject(L"if"), depth + 1) ? L"then" : L"else";
+    if (schema.HasKey(branch) && !Matches(value, schema.GetNamedObject(branch), depth + 1)) return false;
   }
   if (schema.HasKey(L"const") && !equal(value, schema.Lookup(L"const"))) return false;
   Array choices;
@@ -165,6 +172,8 @@ inline bool Matches(const json::IJsonValue& value, const Obj& schema, unsigned d
   }
   if (kind == mcp::Type::Object) {
     const auto object = value.GetObject();
+    if ((schema.HasKey(L"minProperties") && object.Size() < schema.GetNamedNumber(L"minProperties")) ||
+        (schema.HasKey(L"maxProperties") && object.Size() > schema.GetNamedNumber(L"maxProperties"))) return false;
     const auto properties = schema.GetNamedObject(L"properties", Obj{});
     for (const auto& key : schema.GetNamedArray(L"required", Array{})) if (!object.HasKey(key.GetString())) return false;
     for (const auto& entry : object) {
@@ -181,6 +190,8 @@ inline bool Matches(const json::IJsonValue& value, const Obj& schema, unsigned d
 }
 
 inline bool KnownKeys(const Obj& args, const Obj& schema) { return Matches(args, schema); }
+
+#include "settings_api.hpp"
 
 inline std::wstring Field(const Obj& object, const wchar_t* key) {
   std::wstring value;
@@ -229,7 +240,7 @@ inline Obj Connection(BridgeContext& ctx) {
 }
 
 // 目标只从本次宿主声明绑定，参数不能替换选项名或底层地址。
-enum class Reader { Health, Task, Start, Option, SettingRead, SettingWrite, Definition, Status, Instances, Search, Describe, Tool, Native, None };
+enum class Reader { Health, Task, Start, Option, SettingRead, SettingWrite, ConfigRead, ConfigWrite, Definition, Status, Instances, Search, Describe, Tool, Native, None };
 struct Method {
   std::wstring id, title, group, summary;
   Reader reader;
@@ -245,6 +256,7 @@ struct Method {
     return id.substr(id.find(L'.') + 1);
   }
   std::wstring Source() const {
+    if (reader == Reader::ConfigRead || reader == Reader::ConfigWrite) return Field(declaration, L"source");
     if (IsTool()) return L"adapter:tools/list";
     if (IsNative()) return Field(declaration, L"source");
     return reader == Reader::Health ? L"runtime:/api/interface + /api/heartbeat"
@@ -254,6 +266,16 @@ struct Method {
 
 inline std::vector<Method> Methods(const CatalogFetch& catalog, const native::Host& host) {
   std::vector<Method> methods;
+  for (const auto& value : Array::Parse(ToH(kMaaConfigFields))) {
+    const auto field = value.GetObject();
+    const auto scope = Field(field, L"scope"), key = Field(field, L"key");
+    const auto prefix = scope + L".settings." + key;
+    const auto group = scope == L"app" ? L"appSettings" : scope == L"instance" ? L"instanceSettings" : L"projectSettings";
+    const auto purpose = Field(field, L"description");
+    methods.push_back({prefix + L".get", key, group, L"读取设置及保存修订。" + purpose, Reader::ConfigRead, field});
+    if (field.GetNamedBoolean(L"writable", false))
+      methods.push_back({prefix + L".set", key, group, L"按修订保存单项设置并完整回读。" + purpose, Reader::ConfigWrite, field, L"localWrite"});
+  }
   std::set<std::wstring> owned;
   auto collect = [&](const Obj& definition) {
     for (const auto& key : StringArray(definition,L"option")) owned.insert(key);
@@ -363,7 +385,7 @@ inline std::vector<Method> Methods(const CatalogFetch& catalog, const native::Ho
 }
 
 inline std::string ApiVersion(const CatalogFetch& catalog, const native::Host& host) {
-  return Sha256Hex(catalog.hash + disclosure::kContractVersion + host.version);
+  return Sha256Hex(catalog.hash + disclosure::kContractVersion + host.version + kMaaConfigVersion);
 }
 
 inline Obj Summary(const Method& method, const CatalogFetch& catalog) {
@@ -375,6 +397,13 @@ inline Obj Summary(const Method& method, const CatalogFetch& catalog) {
   InsertStr(item, L"effect", method.effect);
   InsertStr(item, L"source", method.Source());
   InsertStrUtf8(item, L"catalogVersion", catalog.hash);
+  if (method.reader == Reader::ConfigRead || method.reader == Reader::ConfigWrite) {
+    InsertBool(item, L"writable", method.declaration.GetNamedBoolean(L"writable", false));
+    InsertBool(item, L"sensitive", method.declaration.GetNamedBoolean(L"sensitive", false));
+    InsertBool(item, L"requiresRestart", method.declaration.GetNamedBoolean(L"requiresRestart", false));
+    InsertStrUtf8(item, L"schemaSource", "MXU:配置类型声明");
+    if (method.declaration.HasKey(L"writeTool")) item.Insert(L"writeTool", method.declaration.Lookup(L"writeTool"));
+  }
   InsertBool(item, L"callable", method.reader != Reader::None);
   InsertStr(item, L"executionMode", method.reader == Reader::None ? L"metadata" :
       method.effect == L"readOnly" ? L"api.read" : L"api.invoke");
@@ -420,7 +449,8 @@ inline Obj Search(const CatalogFetch& catalog, const Obj& args, const native::Ho
       if (Lower(text).find(query) == std::wstring::npos) continue;
     }
     ++counts[method.group];
-    if (!hostOnly && group != method.group && !(group == L"runtime" && method.IsNative())) continue;
+    if (!hostOnly && group != method.group && !(group == L"runtime" && method.IsNative()) &&
+        !(group == L"settings" && (method.reader == Reader::ConfigRead || method.reader == Reader::ConfigWrite))) continue;
     if (total++ < page.offset || items.Size() >= page.limit) continue;
     auto item=Summary(method,catalog); InsertStrUtf8(item,L"catalogVersion",ApiVersion(catalog,host)); items.Append(item);
   }
@@ -441,6 +471,8 @@ inline Obj Search(const CatalogFetch& catalog, const Obj& args, const native::Ho
 }
 
 inline Obj Schema(const Method& method) {
+  if (method.reader == Reader::ConfigRead || method.reader == Reader::ConfigWrite)
+    return ConfigFieldSchema(method.declaration, method.reader == Reader::ConfigWrite);
   if (method.reader == Reader::SettingRead) return SettingSchema(false,method.id.starts_with(L"global."));
   if (method.reader == Reader::SettingWrite) {
     auto schema=SettingSchema(true,method.id.starts_with(L"global."));
@@ -547,7 +579,7 @@ inline Obj Describe(const CatalogFetch& catalog, const Method& method, const Obj
   Obj guide, output;
   InsertStr(guide, L"title", method.title);
   InsertStr(guide, L"purpose", method.summary);
-  InsertStr(guide, L"documentationSource", method.IsNative() ? L"MXU 桌面命令注册表与本机服务源码" :
+  InsertStr(guide, L"documentationSource", method.reader == Reader::ConfigRead || method.reader == Reader::ConfigWrite ? L"MXU 配置类型声明与条件保存契约" : method.IsNative() ? L"MXU 桌面命令注册表与本机服务源码" :
       method.IsTool() ? L"MaaEnd 适配器工具契约" : L"MaaEnd 实时接口声明");
   InsertStr(guide, L"sourceReference", method.Source());
   const bool readable = method.reader != Reader::None;
@@ -653,11 +685,14 @@ inline Obj Invoke(BridgeContext& ctx, const std::string& name, const Obj& args) 
     if (method.reader == Reader::None) return MakeError("desktop_only","该命令没有对应的本机服务执行契约。");
     if (!KnownKeys(input, schema)) return MakeError("invalid_request", "参数不在当前方法的输入契约内。");
     switch (method.reader) {
+      case Reader::ConfigRead:
+      case Reader::ConfigWrite:
+        return ConfigField(ctx, catalog, method.declaration, input, method.reader == Reader::ConfigWrite);
       case Reader::SettingRead:
       case Reader::SettingWrite:
         if (method.id.starts_with(L"global.")) return GlobalSetting(ctx,catalog,method.Key(),method.declaration,input,method.reader==Reader::SettingWrite);
         return Setting(ctx,catalog,method.Key(),method.declaration,input,method.reader==Reader::SettingWrite);
-      case Reader::Native: return native::Invoke(ctx,host,method.id,input);
+      case Reader::Native: return native::Invoke(ctx,host,catalog,method.id,input);
       case Reader::Tool: {
         auto bindings=Array::Parse(ToH(disclosure::kMcpBindings));
         for (auto value:bindings) {auto binding=value.GetObject();if(Field(binding.GetNamedObject(L"tool"),L"name")==method.Key())return Dispatch(ctx,ToUtf8(Field(binding,L"path")),input);}

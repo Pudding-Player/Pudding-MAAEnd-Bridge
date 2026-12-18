@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/MaaXYZ/MXU",
   "sourceCommit": "ca0c09fc95b0496a33915842618787a20688013e",
-  "catalogVersion": "63ae922f88fcce9c990a9c1356cfbe518b27f96d7fa16de8a04144bc7a7b313d",
+  "catalogVersion": "59ffdf2f51cec5580e72170efc5a772b203d13f5af727134bdd3b9788c94faa4",
   "methods": [
     {
       "methodId": "native.register_log_secrets",
@@ -400,10 +400,9 @@
       "displayName": "maa_load_resource",
       "group": "maa_core",
       "effect": "hostCommand",
-      "summary": "按指定顺序为实例加载资源层，返回加载操作编号。以加载状态和资源哈希核对实际生效内容。",
-      "callable": false,
-      "source": "src-tauri/src/commands/maa_core.rs:1751",
-      "inputSchema": {
+      "summary": "按指定顺序为实例加载资源层，返回加载操作编号。以加载状态和资源哈希核对实际生效内容。 本机入口从实例已选资源与控制器声明计算路径，不接受调用方替换路径。",
+      "callable": true,
+      "hostInputSchema": {
         "type": "object",
         "properties": {
           "instanceId": {
@@ -423,6 +422,20 @@
           "paths"
         ],
         "additionalProperties": false
+      },
+      "source": "src-tauri/src/commands/maa_core.rs:1751",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "instanceId"
+        ],
+        "properties": {
+          "instanceId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          }
+        }
       },
       "returnType": "-> Result<Vec<i64>, String>"
     },
@@ -705,7 +718,7 @@
       "group": "maa_core",
       "effect": "hostCommand",
       "summary": "向已连接的控制器提交指定坐标的一次点击，编号仅证明派发，不能说明界面发生了预期变化。",
-      "callable": false,
+      "callable": true,
       "source": "src-tauri/src/commands/maa_core.rs:2176",
       "inputSchema": {
         "type": "object",
@@ -716,10 +729,14 @@
             "pattern": "^[A-Za-z0-9_-]{1,128}$"
           },
           "x": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
           },
           "y": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
           }
         },
         "required": [
@@ -759,9 +776,9 @@
       "methodId": "native.maa_get_cached_image",
       "displayName": "maa_get_cached_image",
       "group": "maa_core",
-      "effect": "hostCommand",
-      "summary": "读取最近一次截图的缓存，缓存可能早于当前操作。需要新画面时应核对截图时间。",
-      "callable": false,
+      "effect": "readOnly",
+      "summary": "读取最近一次截图的缓存，缓存可能早于当前操作。需要新画面时应核对截图时间。 本机入口使用宿主截图端点，缓存为空时由宿主补拍；返回 PNG Base64，不保证截图晚于前一次操作。",
+      "callable": true,
       "source": "src-tauri/src/commands/maa_core.rs:2231",
       "inputSchema": {
         "type": "object",
@@ -785,7 +802,7 @@
       "group": "maa_core",
       "effect": "hostCommand",
       "summary": "为指定订阅者开启周期截图，间隔以毫秒计。停止查看时用同一订阅编号取消。",
-      "callable": false,
+      "callable": true,
       "source": "src-tauri/src/commands/maa_core.rs:2245",
       "inputSchema": {
         "type": "object",
@@ -796,10 +813,15 @@
             "pattern": "^[A-Za-z0-9_-]{1,128}$"
           },
           "subscriberId": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96,
+            "pattern": "^[A-Za-z0-9_-]+$"
           },
           "intervalMs": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 60000
           }
         },
         "required": [
@@ -817,7 +839,7 @@
       "group": "maa_core",
       "effect": "hostCommand",
       "summary": "移除本订阅者的截图请求，保留其他订阅者。不要用它停止业务任务。",
-      "callable": false,
+      "callable": true,
       "source": "src-tauri/src/commands/maa_core.rs:2263",
       "inputSchema": {
         "type": "object",
@@ -828,7 +850,10 @@
             "pattern": "^[A-Za-z0-9_-]{1,128}$"
           },
           "subscriberId": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96,
+            "pattern": "^[A-Za-z0-9_-]+$"
           }
         },
         "required": [
@@ -1064,7 +1089,7 @@
       "group": "file_ops",
       "effect": "readOnly",
       "summary": "定位当前桌面程序的可执行文件目录，用于区分多套安装。",
-      "callable": false,
+      "callable": true,
       "source": "src-tauri/src/commands/file_ops.rs:368",
       "inputSchema": {
         "type": "object",
@@ -1080,7 +1105,7 @@
       "group": "file_ops",
       "effect": "readOnly",
       "summary": "定位本次运行使用的数据目录，配置与日志可能不在程序目录。",
-      "callable": false,
+      "callable": true,
       "source": "src-tauri/src/commands/file_ops.rs:378",
       "inputSchema": {
         "type": "object",
@@ -2338,7 +2363,7 @@
       "group": "system",
       "effect": "readOnly",
       "summary": "获取桌面宿主的操作系统类型，判断可用的控制器和安装包。",
-      "callable": false,
+      "callable": true,
       "source": "src-tauri/src/commands/system.rs:1134",
       "inputSchema": {
         "type": "object",

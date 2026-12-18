@@ -13,3 +13,9 @@
 保存响应丢失时，已有回读证据只能说明可能应用了哪些内容，不足以宣布全部保存成功。先只读核实，禁止自动重发；成功回读才按实际保存值说明结果，并与游戏内生效分开。
 
 修改范围以当前本体契约为准。使用宿主官方保存方法并保留条件修订；只有原始运行时字段被改动时，不把内存变化说成已经保存。
+
+应用设置使用 `app.settings.<字段>.get/set`，实例设置使用 `instance.settings.<字段>.get/set`。先以 `api.search` 的 `group=settings` 查找；也可分别检索 `appSettings` 和 `instanceSettings`，再用 `api.describe` 核对当前字段的完整值类型。应用设置包括热键、外观、代理、更新偏好、Web 服务和启动偏好；实例设置包括名称、控制器、资源、保存设备、定时策略和前置动作。实例身份与完整任务列表只读；任务顺序、启停、选项及条目增删沿用专用业务入口。
+
+项目根对象中的自定义主题和最后活动实例使用 `project.settings.customAccents.get/set`、`project.settings.lastActiveInstanceId.get/set`，分组为 `projectSettings`。它们也属于 `group=settings` 的统一检索结果。
+
+设置写入的 `value` 为对象时，只合并提交的成员，保留未提交的同组字段。数组使用完整的新数组，保留无关策略、动作及其编号。需要实例的字段必须携带 `instanceId`；写入还须带读取时的 `baseRevision`。凭据成员读取为隐藏标记，不能把标记写回。写入回执的 `verified` 只表示与保存后的完整配置一致；`requiresRestart` 为真时，还需宿主正常重启才能应用，不自动重启宿主。

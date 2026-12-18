@@ -20,4 +20,6 @@
 
 生产提供者不创建调试端口、系统网络规则或宿主监视进程。
 
+应用及实例设置以 `app.settings.<字段>.get/set`、`instance.settings.<字段>.get/set` 开放，`group=settings` 统一检索。字段类型来自宿主配置源码，写入通过条件修订保存并完整回读；凭据读取隐藏，重启生效项返回 `requiresRestart`。实例身份只读，任务列表沿用专用业务工具。资源加载由已选资源与控制器的项目声明绑定路径，截图及订阅、空闲实例手动点击分别经正式服务执行。
+
 构建入口为 `direct/build.cmd`，标准输出可由 `PUDDING_BUILD_OUTPUT` 指定。原有 HTTP 诊断桥源码保留，正式插件使用自身的 stdio 提供者。

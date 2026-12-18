@@ -1,2 +1,3 @@
 plugins/*/bridge/generated/*.hpp text eol=lf
+plugins/*/direct/generated/* text eol=lf
 *.cmd text eol=crlf

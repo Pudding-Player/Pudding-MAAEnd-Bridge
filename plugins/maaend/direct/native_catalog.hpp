@@ -2,6 +2,8 @@
 #pragma once
 #include "../bridge/maaend_bridge_core.h"
 #include "generated/native_commands.hpp"
+#include <cmath>
+#include <cstring>
 
 namespace maaend::native {
 using Obj = json::JsonObject;
@@ -209,7 +211,9 @@ inline Obj Logs(BridgeContext& ctx, const Obj& args) {
   return result;
 }
 
-inline Obj Invoke(BridgeContext& ctx, const Host& host, const std::wstring& id, const Obj& args) {
+#include "business_api.hpp"
+
+inline Obj Invoke(BridgeContext& ctx, const Host& host, const CatalogFetch& catalog, const std::wstring& id, const Obj& args) {
   bool bound = false;
   for (auto v : host.methods) {
     auto entry = v.GetObject();
@@ -219,6 +223,10 @@ inline Obj Invoke(BridgeContext& ctx, const Host& host, const std::wstring& id, 
   const auto instanceId = ToUtf8(args.GetNamedString(L"instanceId", L""));
   if (args.HasKey(L"instanceId") && !ValidInstanceId(instanceId))
     return MakeError("invalid_request", "实例编号无效。");
+  if (id == L"native.maa_load_resource" || id == L"native.maa_post_click" || id == L"native.maa_get_cached_image" ||
+      id == L"native.maa_screenshot_subscribe" || id == L"native.maa_screenshot_unsubscribe" ||
+      id == L"native.get_os" || id == L"native.get_exe_dir" || id == L"native.get_data_dir")
+    return Business(ctx, catalog, id, args);
   if (id == L"native.maa_stop_task") return Dispatch(ctx, "/task/stop", args);
   if (id == L"native.get_all_logs") return Logs(ctx,args);
   if (id == L"native.maa_connect_controller") {
