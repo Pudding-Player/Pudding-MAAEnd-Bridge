@@ -3,6 +3,7 @@
 #include "../bridge/winhttp_transport.h"
 #include "../bridge/generated/mcp_http.hpp"
 #include "native_catalog.hpp"
+#include "runtime_bridge.hpp"
 #include "generated/config_fields.hpp"
 #include <cmath>
 #include <regex>
@@ -43,11 +44,11 @@ struct Tool {
 };
 
 inline constexpr Tool kTools[] = {
-    {"connection.status", "核对本机 MaaEnd 项目、版本与心跳。", kNoArgs},
-    {"connection.connect", "连接本机正在运行的 MaaEnd 并核对项目和心跳。", kNoArgs},
+    {"connection.status", "核对本机 MaaEnd 项目、版本、心跳与宿主注入桥状态。", kNoArgs},
+    {"connection.connect", "连接本机正在运行的 MaaEnd；必要时把本体桥注入宿主进程并核对结果。", kNoArgs},
     {"connection.catalog", "按分组分页查看 MaaEnd 实时任务、选项和适配器工具。", kSearchArgs},
     {"connection.describe", "查看指定方法的来源、参数与可用条件。", kDescribeArgs},
-    {"api.search", "默认或 group=host 检索宿主本次声明及设置，tasks 查启动入口，settings 查全部设置，appSettings 与 instanceSettings 分别查应用及实例设置。runtime 单独查看 MXU 桌面命令，tools 查插件工具。", kSearchArgs},
+    {"api.search", "默认或 group=host 检索宿主本次声明及设置，tasks 查启动入口，settings 查全部设置，appSettings 与 instanceSettings 分别查应用及实例设置。runtime 查看 MXU 桌面命令与宿主内注入桥暴露的 MaaFramework C API，tools 查插件工具。", kSearchArgs},
     {"api.describe", "读取目录中的方法说明、参数及其声明来源。", kDescribeArgs},
     {"api.read", "只读查询 MaaEnd 状态、任务参数或选项声明。不能运行任务或更改配置。", kReadArgs},
     {"api.invoke", "按当前目录版本执行可调用的任务、配置或宿主管理操作。先读取单项参数及影响，明确授权后提交一次。", kInvokeArgs},
@@ -234,20 +235,39 @@ inline Obj Connection(BridgeContext& ctx) {
     InsertBool(result,L"nativeMetadataOnly",mapped == 0);
     InsertBool(result,L"hostFilesChanged",false);
   }
-  InsertStrUtf8(result, L"mode", "official-http");
+  const auto injected = runtime::ProbeBridge();
+  const bool injected_alive = injected.reachable && injected.policy_ok && injected.image_ok;
+  InsertBool(result, L"injected", injected_alive);
+  if (injected.reachable) {
+    InsertInt(result, L"injectedHostPid", static_cast<long long>(injected.connection.target_pid));
+    InsertInt(result, L"injectedPort", injected.connection.port);
+    if (injected.status.HasKey(L"frameworkVersion"))
+      result.Insert(L"frameworkVersion", injected.status.Lookup(L"frameworkVersion"));
+    if (injected.status.HasKey(L"methodCount"))
+      result.Insert(L"runtimeMethodCount", injected.status.Lookup(L"methodCount"));
+    if (injected.status.HasKey(L"callableCount"))
+      result.Insert(L"runtimeCallableCount", injected.status.Lookup(L"callableCount"));
+    if (injected.status.HasKey(L"catalogVersion"))
+      result.Insert(L"runtimeCatalogVersion", injected.status.Lookup(L"catalogVersion"));
+    InsertStrUtf8(result, L"bridgeVersion", runtime_policy::kBridgeVersion);
+  }
+  if (!injected.error.empty()) InsertStrUtf8(result, L"injectedError", injected.error);
+  InsertStrUtf8(result, L"mode", injected_alive ? "injected-bridge" : "official-http");
   if (!alive) InsertStrUtf8(result, L"reason", "请启动 MaaEnd 并开启本机 Web 服务。");
   return result;
 }
 
 // 目标只从本次宿主声明绑定，参数不能替换选项名或底层地址。
-enum class Reader { Health, Task, Start, Option, SettingRead, SettingWrite, ConfigRead, ConfigWrite, Definition, Status, Instances, Search, Describe, Tool, Native, None };
+enum class Reader { Health, Task, Start, Option, SettingRead, SettingWrite, ConfigRead, ConfigWrite, Definition, Status, Instances, Search, Describe, Tool, Native, Runtime, None };
 struct Method {
   std::wstring id, title, group, summary;
   Reader reader;
   Obj declaration;
   std::wstring effect = L"readOnly";
+  bool isRuntime = false;
   bool IsTool() const { return id.starts_with(L"tool."); }
   bool IsNative() const { return id.starts_with(L"native."); }
+  bool IsRuntime() const { return isRuntime; }
   std::wstring Key() const {
     if (reader == Reader::SettingRead || reader == Reader::SettingWrite) {
       auto begin=id.find(L'.')+1;
@@ -258,13 +278,13 @@ struct Method {
   std::wstring Source() const {
     if (reader == Reader::ConfigRead || reader == Reader::ConfigWrite) return Field(declaration, L"source");
     if (IsTool()) return L"adapter:tools/list";
-    if (IsNative()) return Field(declaration, L"source");
+    if (IsNative() || IsRuntime()) return Field(declaration, L"source");
     return reader == Reader::Health ? L"runtime:/api/interface + /api/heartbeat"
                                     : L"runtime:/api/interface";
   }
 };
 
-inline std::vector<Method> Methods(const CatalogFetch& catalog, const native::Host& host) {
+inline std::vector<Method> Methods(const CatalogFetch& catalog, const native::Host& host, const runtime::Host& injected) {
   std::vector<Method> methods;
   for (const auto& value : Array::Parse(ToH(kMaaConfigFields))) {
     const auto field = value.GetObject();
@@ -381,11 +401,20 @@ inline std::vector<Method> Methods(const CatalogFetch& catalog, const native::Ho
       Field(method,L"summary"),method.GetNamedBoolean(L"callable",false) ? Reader::Native : Reader::None,
       method,Field(method,L"effect")});
   }
+  for (const auto& value : injected.methods) {
+    const auto method = value.GetObject();
+    const bool callable = method.GetNamedBoolean(L"callable", false);
+    Method entry{Field(method, L"methodId"), Field(method, L"displayName"), Field(method, L"group"),
+                 Field(method, L"summary"), callable ? Reader::Runtime : Reader::None,
+                 method, Field(method, L"effect")};
+    entry.isRuntime = true;
+    methods.push_back(std::move(entry));
+  }
   return methods;
 }
 
-inline std::string ApiVersion(const CatalogFetch& catalog, const native::Host& host) {
-  return Sha256Hex(catalog.hash + disclosure::kContractVersion + host.version + kMaaConfigVersion);
+inline std::string ApiVersion(const CatalogFetch& catalog, const native::Host& host, const runtime::Host& injected) {
+  return Sha256Hex(catalog.hash + disclosure::kContractVersion + host.version + kMaaConfigVersion + injected.catalogVersion);
 }
 
 inline Obj Summary(const Method& method, const CatalogFetch& catalog) {
@@ -417,6 +446,15 @@ inline Obj Summary(const Method& method, const CatalogFetch& catalog) {
     InsertBool(item,L"metadataOnly",false);
     if (method.declaration.HasKey(L"relatedMethod")) item.Insert(L"relatedMethod",method.declaration.Lookup(L"relatedMethod"));
   }
+  if (method.IsRuntime()) {
+    InsertStr(item,L"transport",L"injected-bridge");
+    InsertBool(item,L"metadataOnly",method.reader == Reader::None);
+    if (method.reader == Reader::None)
+      InsertStr(item,L"unavailableReason",Field(method.declaration,L"unavailableReason").empty() ?
+          L"该本体接口当前不可调用。" : Field(method.declaration,L"unavailableReason"));
+    if (method.declaration.HasKey(L"module")) item.Insert(L"module",method.declaration.Lookup(L"module"));
+    if (method.declaration.HasKey(L"signature")) item.Insert(L"signature",method.declaration.Lookup(L"signature"));
+  }
   if (method.IsTool()) {
     const auto tool = Field(method.declaration.GetNamedObject(L"agentCall"), L"tool");
     InsertStr(item, L"tool", tool);
@@ -427,7 +465,7 @@ inline Obj Summary(const Method& method, const CatalogFetch& catalog) {
   return item;
 }
 
-inline Obj Search(const CatalogFetch& catalog, const Obj& args, const native::Host& host) {
+inline Obj Search(const CatalogFetch& catalog, const Obj& args, const native::Host& host, const runtime::Host& injected) {
   CatalogPage page;
   std::wstring query, group;
   if ((args.HasKey(L"query") && (!TryGetString(args, L"query", query) || query.size() > 200)) ||
@@ -437,9 +475,9 @@ inline Obj Search(const CatalogFetch& catalog, const Obj& args, const native::Ho
   std::map<std::wstring, unsigned> counts;
   unsigned total = 0;
   Array items, groups;
-  for (const auto& method : Methods(catalog, host)) {
+  for (const auto& method : Methods(catalog, host, injected)) {
     const bool hostOnly=group.empty() || group==L"host";
-    if (hostOnly && (method.IsTool() || method.IsNative() || method.reader==Reader::Health)) continue;
+    if (hostOnly && (method.IsTool() || method.IsNative() || method.IsRuntime() || method.reader==Reader::Health)) continue;
     if (!query.empty()) {
       auto text = method.id + L" " + method.title + L" " + method.summary + L" " + method.group;
       if (!method.IsTool()) {
@@ -449,10 +487,10 @@ inline Obj Search(const CatalogFetch& catalog, const Obj& args, const native::Ho
       if (Lower(text).find(query) == std::wstring::npos) continue;
     }
     ++counts[method.group];
-    if (!hostOnly && group != method.group && !(group == L"runtime" && method.IsNative()) &&
+    if (!hostOnly && group != method.group && !(group == L"runtime" && (method.IsNative() || method.IsRuntime())) &&
         !(group == L"settings" && (method.reader == Reader::ConfigRead || method.reader == Reader::ConfigWrite))) continue;
     if (total++ < page.offset || items.Size() >= page.limit) continue;
-    auto item=Summary(method,catalog); InsertStrUtf8(item,L"catalogVersion",ApiVersion(catalog,host)); items.Append(item);
+    auto item=Summary(method,catalog); InsertStrUtf8(item,L"catalogVersion",ApiVersion(catalog,host,injected)); items.Append(item);
   }
   for (const auto& [name, count] : counts) {
     Obj entry;
@@ -464,13 +502,14 @@ inline Obj Search(const CatalogFetch& catalog, const Obj& args, const native::Ho
   page.Describe(result, total, items.Size());
   result.Insert(L"groups", groups);
   result.Insert(L"items", items);
-  InsertStrUtf8(result, L"catalogVersion", ApiVersion(catalog,host));
+  InsertStrUtf8(result, L"catalogVersion", ApiVersion(catalog,host,injected));
   InsertStrUtf8(result, L"contractVersion", disclosure::kContractVersion);
   InsertStr(result, L"hostVersion", catalog.project_version);
   return result;
 }
 
 inline Obj Schema(const Method& method) {
+  if (method.IsRuntime()) return method.declaration.GetNamedObject(L"inputSchema");
   if (method.reader == Reader::ConfigRead || method.reader == Reader::ConfigWrite)
     return ConfigFieldSchema(method.declaration, method.reader == Reader::ConfigWrite);
   if (method.reader == Reader::SettingRead) return SettingSchema(false,method.id.starts_with(L"global."));
@@ -656,7 +695,11 @@ inline Obj Registered(const Obj& args, bool search) {
 
 inline Obj Invoke(BridgeContext& ctx, const std::string& name, const Obj& args) {
   if (name == "connection.status") return Connection(ctx);
-  if (name == "connection.connect") return Connection(ctx);
+  if (name == "connection.connect") {
+    const auto attached = runtime::Connect(ctx);
+    if (attached.HasKey(L"error")) return attached;
+    return Connection(ctx);
+  }
   const bool search = name == "connection.catalog" || name == "api.search";
   const auto id = Field(args, L"methodId");
   if ((search && Field(args,L"group")==L"tools") ||
@@ -671,18 +714,33 @@ inline Obj Invoke(BridgeContext& ctx, const std::string& name, const Obj& args) 
   const auto catalog = FetchCatalog(ctx);
   if (!catalog.ok) return catalog.error;
   const auto host = native::Fetch(ctx);
-  if (search) return Search(catalog, args, host);
-  for (const auto& method : Methods(catalog, host)) {
+  const auto injected = runtime::Fetch(ctx);
+  if (search) return Search(catalog, args, host, injected);
+  for (const auto& method : Methods(catalog, host, injected)) {
     if (method.id != id) continue;
     const auto schema = Schema(method);
-    if (name == "api.describe" || name == "connection.describe") {
-      auto result=Describe(catalog,method,schema); InsertStrUtf8(result,L"catalogVersion",ApiVersion(catalog,host)); return result;
+    if (method.IsRuntime() && (name == "api.describe" || name == "connection.describe")) {
+      auto result = runtime::Describe(ctx, method.id, injected);
+      if (result.HasKey(L"error")) return result;
+      if (result.HasKey(L"ok")) result.Remove(L"ok");
+      InsertStrUtf8(result, L"catalogVersion", ApiVersion(catalog,host,injected));
+      InsertStr(result, L"hostVersion", catalog.project_version);
+      return result;
     }
-    if (name == "api.invoke" && Field(args,L"catalogVersion") != ToW(ApiVersion(catalog,host))) return MakeError("catalog_conflict","本体或配置目录已变化，请重新读取契约。");
+    if (name == "api.describe" || name == "connection.describe") {
+      auto result=Describe(catalog,method,schema); InsertStrUtf8(result,L"catalogVersion",ApiVersion(catalog,host,injected)); return result;
+    }
+    if (name == "api.invoke" && Field(args,L"catalogVersion") != ToW(ApiVersion(catalog,host,injected))) return MakeError("catalog_conflict","本体或配置目录已变化，请重新读取契约。");
     if (name != "api.read" && name != "api.invoke") return MakeError("invalid_request","未知调用入口");
     if (name == "api.read" && method.effect != L"readOnly") return MakeError("write_requires_invoke","此接口属于写入，本次读取未执行。只查询参数或用法请使用 api.describe；用户明确要求执行时才使用 api.invoke。");
     if (name == "api.invoke" && method.effect == L"readOnly") return MakeError("read_requires_read","此接口只读，请使用 api.read；本次没有派发写入。");
-    if (method.reader == Reader::None) return MakeError("desktop_only","该命令没有对应的本机服务执行契约。");
+    if (method.reader == Reader::None) {
+      if (method.IsRuntime()) {
+        const auto reason = Field(method.declaration, L"unavailableReason");
+        return MakeError("not_callable", reason.empty() ? "该本体接口当前不可调用。" : ToUtf8(reason));
+      }
+      return MakeError("desktop_only","该命令没有对应的本机服务执行契约。");
+    }
     if (!KnownKeys(input, schema)) return MakeError("invalid_request", "参数不在当前方法的输入契约内。");
     switch (method.reader) {
       case Reader::ConfigRead:
@@ -693,6 +751,7 @@ inline Obj Invoke(BridgeContext& ctx, const std::string& name, const Obj& args) 
         if (method.id.starts_with(L"global.")) return GlobalSetting(ctx,catalog,method.Key(),method.declaration,input,method.reader==Reader::SettingWrite);
         return Setting(ctx,catalog,method.Key(),method.declaration,input,method.reader==Reader::SettingWrite);
       case Reader::Native: return native::Invoke(ctx,host,catalog,method.id,input);
+      case Reader::Runtime: return runtime::Call(ctx,injected,method.id,method.effect,input,name=="api.invoke");
       case Reader::Tool: {
         auto bindings=Array::Parse(ToH(disclosure::kMcpBindings));
         for (auto value:bindings) {auto binding=value.GetObject();if(Field(binding.GetNamedObject(L"tool"),L"name")==method.Key())return Dispatch(ctx,ToUtf8(Field(binding,L"path")),input);}

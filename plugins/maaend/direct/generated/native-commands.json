@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/MaaXYZ/MXU",
   "sourceCommit": "ca0c09fc95b0496a33915842618787a20688013e",
-  "catalogVersion": "59ffdf2f51cec5580e72170efc5a772b203d13f5af727134bdd3b9788c94faa4",
+  "catalogVersion": "bf513920de24f6fec7af588fa374d25ed03da3a79e8822a9d9319185c6fc281b",
   "methods": [
     {
       "methodId": "native.register_log_secrets",
@@ -9,7 +9,7 @@
       "group": "log_secrets",
       "effect": "hostCommand",
       "summary": "登记日志脱敏用的敏感片段，只影响之后的日志过滤，不会把历史记录重新清洗。",
-      "callable": false,
+      "callable": true,
       "source": "src-tauri/src/commands/log_secrets.rs:42",
       "inputSchema": {
         "type": "object",
@@ -659,7 +659,7 @@
       "group": "maa_core",
       "effect": "hostCommand",
       "summary": "更新指定运行任务的流程覆盖参数，影响后续节点。返回值表示覆盖是否被接受，不是配置已保存。",
-      "callable": false,
+      "callable": true,
       "source": "src-tauri/src/commands/maa_core.rs:2141",
       "inputSchema": {
         "type": "object",
@@ -1365,9 +1365,8 @@
       "group": "state",
       "effect": "hostCommand",
       "summary": "向指定实例的日志缓冲追加结构化条目，写入日志不构成任务执行证据。",
-      "callable": false,
-      "source": "src-tauri/src/commands/state.rs:264",
-      "inputSchema": {
+      "callable": true,
+      "hostInputSchema": {
         "type": "object",
         "properties": {
           "instanceId": {
@@ -1384,6 +1383,60 @@
           "entry"
         ],
         "additionalProperties": false
+      },
+      "source": "src-tauri/src/commands/state.rs:264",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "instanceId",
+          "entry"
+        ],
+        "properties": {
+          "instanceId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "entry": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "timestamp",
+              "type",
+              "message"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 512
+              },
+              "timestamp": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "type": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "message": {
+                "type": "string",
+                "maxLength": 200000
+              },
+              "html": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 200000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        }
       },
       "returnType": "-> Result<(), String>"
     },
@@ -2012,7 +2065,7 @@
       "group": "system",
       "effect": "hostCommand",
       "summary": "请求桌面程序以提升权限重启，会中断当前连接，重启后需重新核实实例状态。",
-      "callable": false,
+      "callable": true,
       "source": "src-tauri/src/commands/system.rs:202",
       "inputSchema": {
         "type": "object",
@@ -2094,7 +2147,7 @@
       "group": "system",
       "effect": "hostCommand",
       "summary": "标记指定实例的前置动作是否应停止，供准备阶段检查取消请求。",
-      "callable": false,
+      "callable": true,
       "source": "src-tauri/src/commands/system.rs:550",
       "inputSchema": {
         "type": "object",
@@ -2178,7 +2231,7 @@
       "group": "system",
       "effect": "hostCommand",
       "summary": "运行实例的前置程序以准备执行环境，前置步骤成功后仍需单独判断主任务状态。",
-      "callable": false,
+      "callable": true,
       "source": "src-tauri/src/commands/system.rs:644",
       "inputSchema": {
         "type": "object",

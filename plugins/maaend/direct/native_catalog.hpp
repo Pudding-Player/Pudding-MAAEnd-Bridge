@@ -213,6 +213,110 @@ inline Obj Logs(BridgeContext& ctx, const Obj& args) {
 
 #include "business_api.hpp"
 
+template <typename Reply>
+inline bool HostErrorText(const Reply& reply, std::string& text) {
+  Obj object;
+  if (!ParseJsonObject(reply.body, object) || !object.HasKey(L"error")) return false;
+  const auto value = object.Lookup(L"error");
+  if (value.ValueType() == json::JsonValueType::String) {
+    text = ToUtf8(value.GetString());
+    return true;
+  }
+  return false;
+}
+
+inline Obj EnsureInstanceState(BridgeContext& ctx, const std::string& instanceId) {
+  const auto state = FetchState(ctx);
+  if (!state.ok) return state.error;
+  Obj instance;
+  if (!InstanceExists(state, instanceId, instance))
+    return MakeError("unknown_instance", "当前没有此运行实例。");
+  return MakeOk();
+}
+
+inline Obj MappedDesktop(BridgeContext& ctx, const std::wstring& id, const Obj& args,
+                         const std::string& instanceId) {
+  if (id == L"native.register_log_secrets") {
+    Arr secrets;
+    if (!TryGetArray(args, L"secrets", secrets)) return MakeError("invalid_request", "secrets 必须是字符串数组。");
+    Obj body;
+    body.Insert(L"secrets", secrets);
+    const auto reply = Upstream(ctx, {"POST", "/api/log-secrets", ToUtf8(body.Stringify())});
+    Obj receipt;
+    bool ok = false;
+    if (!reply.http_ok() || !ParseJsonObject(reply.body, receipt) || !TryGetBool(receipt, L"ok", ok) || !ok)
+      return BadReply();
+    return Result(Val::CreateNullValue());
+  }
+  if (id == L"native.push_log") {
+    Obj entry;
+    if (!TryGetObject(args, L"entry", entry)) return MakeError("invalid_request", "entry 必须是对象。");
+    const auto reply = Upstream(ctx, {"POST", "/api/logs/" + instanceId, ToUtf8(entry.Stringify())});
+    if (!reply.http_ok()) return BadReply();
+    if (reply.status != 204) return BadReply();
+    return Result(Val::CreateNullValue());
+  }
+  if (id == L"native.set_pre_action_stop") {
+    bool stop = false;
+    if (!TryGetBool(args, L"stop", stop)) return MakeError("invalid_request", "stop 必须是布尔值。");
+    Obj body;
+    InsertBool(body, L"stop", stop);
+    const auto reply = Upstream(ctx, {"POST", "/api/maa/instances/" + instanceId + "/pretask/stop", ToUtf8(body.Stringify())});
+    Obj receipt;
+    bool ok = false;
+    if (!reply.http_ok() || !ParseJsonObject(reply.body, receipt) || !TryGetBool(receipt, L"ok", ok) || !ok)
+      return BadReply();
+    return Result(Val::CreateNullValue());
+  }
+  if (id == L"native.run_pretask") {
+    if (auto checked = EnsureInstanceState(ctx, instanceId); checked.HasKey(L"error")) return checked;
+    Obj body;
+    if (args.HasKey(L"program")) body.Insert(L"program", args.Lookup(L"program"));
+    if (args.HasKey(L"args")) body.Insert(L"args", args.Lookup(L"args"));
+    if (args.HasKey(L"cwd") && args.Lookup(L"cwd").ValueType() == json::JsonValueType::String)
+      body.Insert(L"cwd", args.Lookup(L"cwd"));
+    submission_possible = true;
+    const auto reply = Upstream(ctx, {"POST", "/api/maa/instances/" + instanceId + "/pretask", ToUtf8(body.Stringify())});
+    Obj receipt;
+    if (!reply.http_ok() || !ParseJsonObject(reply.body, receipt) || !receipt.HasKey(L"exitCode"))
+      return MakeError("outcome_unknown", "前置程序未返回完整退出码，请核实现场，不要重复提交。");
+    return Result(receipt.Lookup(L"exitCode"));
+  }
+  if (id == L"native.maa_override_pipeline") {
+    if (auto checked = EnsureInstanceState(ctx, instanceId); checked.HasKey(L"error")) return checked;
+    const auto number = args.GetNamedNumber(L"taskId", 0);
+    if (!(number >= 1 && number <= 9007199254740991.0) || number != std::floor(number))
+      return MakeError("invalid_request", "taskId 必须是非负任务编号。");
+    Obj body;
+    if (!args.HasKey(L"pipelineOverride") || args.Lookup(L"pipelineOverride").ValueType() != json::JsonValueType::String)
+      return MakeError("invalid_request", "pipelineOverride 必须是 JSON 字符串。");
+    body.Insert(L"pipelineOverride", args.Lookup(L"pipelineOverride"));
+    submission_possible = true;
+    const auto reply = Upstream(ctx, {"POST", "/api/maa/instances/" + instanceId + "/tasks/" +
+                                              std::to_string(static_cast<long long>(number)) + "/pipeline",
+                                      ToUtf8(body.Stringify())});
+    Obj receipt;
+    bool success = false;
+    if (!reply.http_ok() || !ParseJsonObject(reply.body, receipt) ||
+        !TryGetBool(receipt, L"success", success)) {
+      std::string text;
+      if (HostErrorText(reply, text)) return MakeError("host_rejected", text);
+      return MakeError("outcome_unknown", "流程覆盖没有取得完整回执，请核实当前任务状态，不要重发。");
+    }
+    return Result(Val::CreateBooleanValue(success));
+  }
+  if (id == L"native.restart_as_admin") {
+    submission_possible = true;
+    const auto reply = Upstream(ctx, {"POST", "/api/system/restart-as-admin", "{}"});
+    Obj receipt;
+    bool ok = false;
+    if (!reply.http_ok() || !ParseJsonObject(reply.body, receipt) || !TryGetBool(receipt, L"ok", ok) || !ok)
+      return MakeError("outcome_unknown", "管理员重启请求未取得可靠回执；宿主连接可能中断，请核对进程。");
+    return Result(Val::CreateNullValue());
+  }
+  return MakeError("not_found", "没有该桌面命令映射。");
+}
+
 inline Obj Invoke(BridgeContext& ctx, const Host& host, const CatalogFetch& catalog, const std::wstring& id, const Obj& args) {
   bool bound = false;
   for (auto v : host.methods) {
@@ -227,6 +331,10 @@ inline Obj Invoke(BridgeContext& ctx, const Host& host, const CatalogFetch& cata
       id == L"native.maa_screenshot_subscribe" || id == L"native.maa_screenshot_unsubscribe" ||
       id == L"native.get_os" || id == L"native.get_exe_dir" || id == L"native.get_data_dir")
     return Business(ctx, catalog, id, args);
+  if (id == L"native.register_log_secrets" || id == L"native.push_log" ||
+      id == L"native.set_pre_action_stop" || id == L"native.run_pretask" ||
+      id == L"native.maa_override_pipeline" || id == L"native.restart_as_admin")
+    return MappedDesktop(ctx, id, args, instanceId);
   if (id == L"native.maa_stop_task") return Dispatch(ctx, "/task/stop", args);
   if (id == L"native.get_all_logs") return Logs(ctx,args);
   if (id == L"native.maa_connect_controller") {

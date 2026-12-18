@@ -2,7 +2,9 @@
 setlocal enabledelayedexpansion
 
 rem MaaEnd native bridge build script.
-rem   default    : maaend-bridge.exe (production server) + maaend-bridge-tests.exe
+rem   default    : maaend-bridge.exe (diagnostic HTTP server), maaend_bridge.dll
+rem                (injected host runtime bridge), maaend_injector.exe and tests
+rem   build.cmd --production : build products and the direct stdio provider only
 rem   build.cmd --test : only maaend-bridge-tests.exe (pure core header + fake
 rem                transport; links neither WinHTTP nor WinSock, never launches
 rem                or loads any target software)
@@ -86,17 +88,36 @@ set "COMMON=/nologo /utf-8 /std:c++20 /EHsc /W3 /guard:cf /DWINRT_LEAN_AND_MEAN"
 
 if "%BUILD_TEST_ONLY%"=="1" goto tests
 
-echo [2/3] Building maaend-bridge.exe ...
+echo [2/5] Building maaend-bridge.exe ...
 cl %COMMON% /O2 /MT "%ROOT%\maaend-bridge.cpp" /Fo"%OUT%\\" /Fe"%OUT%\maaend-bridge.exe" /link /INCREMENTAL:NO windowsapp.lib winhttp.lib ws2_32.lib bcrypt.lib
 if errorlevel 1 (
   echo    maaend-bridge.exe build failed.
   exit /b 1
 )
-if /i "%~1"=="--production" exit /b 0
+
+echo [3/5] Building maaend_bridge.dll ...
+cl %COMMON% /O2 /MT "%ROOT%\dll_entry.cpp" /Fo"%OUT%\\" /Fe"%OUT%\maaend_bridge.dll" /link /DLL /INCREMENTAL:NO windowsapp.lib ws2_32.lib bcrypt.lib advapi32.lib
+if errorlevel 1 (
+  echo    maaend_bridge.dll build failed.
+  exit /b 1
+)
+
+echo [4/5] Building maaend_injector.exe ...
+cl %COMMON% /O2 /MT "%ROOT%\injector.cpp" /Fo"%OUT%\\" /Fe"%OUT%\maaend_injector.exe" /link /INCREMENTAL:NO winhttp.lib
+if errorlevel 1 (
+  echo    maaend_injector.exe build failed.
+  exit /b 1
+)
+
+if /i "%~1"=="--production" (
+  echo [5/5] Building direct provider ...
+  call "%~dp0..\direct\build.cmd"
+  exit /b !errorlevel!
+)
 goto tests
 
 :tests
-echo [3/3] Building maaend-bridge-tests.exe ...
+echo [5/5] Building maaend-bridge-tests.exe ...
 rem Tests include only the pure core header with an in-process fake transport:
 rem no WinHTTP, no WinSock, no process or input APIs.
 cl %COMMON% /O2 /MT "%ROOT%\tests.cpp" /Fo"%OUT%\\" /Fe"%OUT%\maaend-bridge-tests.exe" /link /INCREMENTAL:NO windowsapp.lib bcrypt.lib

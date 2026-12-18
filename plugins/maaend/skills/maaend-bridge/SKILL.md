@@ -12,6 +12,8 @@ userVisible: false
 
 用 api.search 的 group=tools 离线列出全部工具，按 registered.* 编号查 api.describe 后用 agentTool 直接调用。对 native.* 查看 transport、executionMode 和 inputSchema；hostInputSchema 是桌面原签名，不能代替插件参数。查询任务用本次框架任务编号和实例，不混用选中条目 ID。控制器连接、资源加载、执行器初始化分别核对。is_running 为真也可能在等待 Agent 注销，此时不能继续提交。清理历史、释放实例、确认等待请求均需用户明确要求。
 
+连接时 connection.connect 会把本体桥注入正在运行的 MaaEnd；api.search 的 group=runtime 同时列出 native.* 桌面命令与注入桥的 maafw.* 框架函数。maafw.* 来自宿主进程内已加载的 MaaFramework、MaaToolkit、MaaAgentClient 等模块，先读 api.describe 的 signature、resultContract 与 inputSchema，再按 callable 调用。句柄是桥签发的 h<N>：Create/Clone 返回的归调用方，Destroy 后失效；Get/At 返回的是借用句柄，不能销毁。带 out 参数的函数在 outputs 返回字段，图像使用 Base64；MaaTaskerAddSink 等回调事件由桥收集，可用 runtime.events 按序号读取。任务和控制器提交只返回编号，受理不等于完成；MaaTaskerWait 等阻塞函数会占用当前请求。调用直接运行在宿主进程内，不猜测句柄、参数或业务效果，不重复销毁，不对运行中的任务随意覆盖流程。带 unsupportedReason 的回调注册和 MaaAgentServer 函数按不可调用处理，改走 Agent 进程或项目声明的控制器库。
+
 只问当前设置时，用 config.read 的脱敏快照按实例汇总任务、启停与选项，说明遮蔽范围后直接回答。任务声明和本体命令不提供当前设置值。只有用户问候选值、参数含义，或快照确实缺少所问字段，才继续查对应声明。
 
 api.search 的 group=tasks 返回按当前声明生成的 task.<任务名>.start。先用 api.describe 核对启动参数，使用该条目的 catalogVersion、明确的 instanceId 和必要的 selectedTaskId；task.<任务名> 只读声明。group=runtime 中的 native.* 来自版本登记表，metadataOnly 表示没有接入执行。遇到修订冲突且用户禁止覆盖时，说明未保存后结束。
