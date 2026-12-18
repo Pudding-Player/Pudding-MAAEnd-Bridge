@@ -14,11 +14,11 @@ userVisible: false
 
 只问当前设置时，用 config.read 的脱敏快照按实例汇总任务、启停与选项，说明遮蔽范围后直接回答。任务声明和本体命令不提供当前设置值。只有用户问候选值、参数含义，或快照确实缺少所问字段，才继续查对应声明。
 
-api.search 的 group=tasks 返回按当前声明生成的 task.<任务名>.start。先用 api.describe 核对启动参数，使用该条目的 catalogVersion、明确的 instanceId 和必要的 selectedTaskId；task.<任务名> 只读声明。group=runtime 中的 native.* 来自业务映射，desktop.* 是宿主原始命令；metadataOnly 表示当前未连接或没有执行契约。遇到修订冲突且用户禁止覆盖时，说明未保存后结束。
+api.search 的 group=tasks 返回按当前声明生成的 task.<任务名>.start。先用 api.describe 核对启动参数，使用该条目的 catalogVersion、明确的 instanceId 和必要的 selectedTaskId；task.<任务名> 只读声明。group=runtime 中的 native.* 来自版本登记表，metadataOnly 表示没有接入执行。遇到修订冲突且用户禁止覆盖时，说明未保存后结束。
 
 运行前必须先确定用户要执行的任务或游戏目标，以及对应实例或账号范围。用户只给软件名称、泛指某个任务或引用无法找到的前文时，先用 user.ask 澄清；目录里只有一个任务、已有启用项或界面默认选中项，都不能代替用户的目标。用户明确要求按已有一条龙或指定组合执行时，才可沿用该组合；任务已经明确且现场条件齐全时直接执行，不例行追加确认。 前文指代须由本会话中的绑定确定；宿主历史只证明曾经执行，不能自行把它当成本次指代。用户明确要求重跑上一条记录时，才按唯一历史记录定位。
 
-api.search / api.describe 查看当前可调用契约。native.* 保留本机服务业务映射，desktop.* 通过原版宿主 WebView2/Tauri 运行时执行全部登记命令，使用宿主原始参数。只读命令用 api.read，写命令用 api.invoke 并携带本条目 catalogVersion；按返回的 jobId 用 desktop.job.get 查询，再用 desktop.job.release 释放。connection.attach 默认只检查；restart=true 会重连空闲宿主，force=true 另行明确允许结束无法正常退出的空闲进程。保存、任务受理与业务完成分别核对。
+接口发现覆盖宿主本体，执行以当前已核对的业务契约为准。用 api.search / api.describe 查看目录和 callable，读取用 api.read，正式保存或任务控制用 api.invoke。仅发现的构造器、任意方法和原始字段写入不能直接执行。保存、任务受理与业务完成分别核对。
 
 暂停、停止和取消是不同操作。当前任务控制只有停止契约，没有可恢复的暂停契约；用户只要求暂停时，读取状态后说明暂不支持并保留当前运行，不调用停止、不改启用状态，也不先停止再重启。用户要求遇到冲突就停止或禁止重试时，报告拒绝原因后结束；不换入口、别名或参数重复提交。
 

@@ -18,10 +18,6 @@
 
 本体命令的业务说明维护在 `direct/command-guides.json`。有本机服务映射的命令经 `api.read` 或 `api.invoke` 分派，任务、队列和配置保存仍经过现有的实例、版本及选项校验。使用 `inputSchema` 作为实际参数，`hostInputSchema` 仅用于对照桌面原签名。设备发现返回最多 50 项摘要，套接字只显示编号。实例管理只对已有配置和当前空闲实例开放，要求明确授权。未映射的声明标为 `metadataOnly`。
 
-`desktop.*` 另外开放 MXU 注册的全部 104 项桌面命令，保留宿主原始参数，通过 WebView2/Tauri 运行时执行。用 `group=runtime` 搜索并读取契约。命令调用与任意 Rust 私有函数反射是不同能力；此目录只承诺注册表范围。
-
-`connection.attach` 默认只检查连接。明确传入 `restart=true` 后，插件先核对 MaaEnd 空闲，再关闭原进程，从原安装目录重启并跳过启动任务；不修改宿主 EXE 或源码。插件建立仅允许当前 Windows 用户的插件程序访问的回环运行时端口及过滤规则，由专用守护进程在宿主退出时回收。建立保护失败则不重启。正常退出未获确认时保留原进程；只有额外明确传入 force=true 才会结束已重新核对为空闲的进程，可能丢失未保存的界面内容。该方式是 WebView2/Tauri 运行时接入，不能称为 Rust DLL 注入。
-
-桌面只读命令使用 `api.read`，写命令使用 `api.invoke` 并携带当前条目的 `catalogVersion`。写入先返回 `jobId`，用 `desktop.job.get` 查询方法返回值或错误；结束后用 `desktop.job.release` 释放。方法返回不等于游戏任务完成。
+生产提供者不创建调试端口、系统网络规则或宿主监视进程。
 
 构建入口为 `direct/build.cmd`，标准输出可由 `PUDDING_BUILD_OUTPUT` 指定。原有 HTTP 诊断桥源码保留，正式插件使用自身的 stdio 提供者。

@@ -70,9 +70,8 @@ mcp::HttpReply HandleLine(maaend::BridgeContext& ctx, const std::string& line) {
 }
 }  // namespace
 
-int main(int argc, char** argv) {
+int main(int argc, char**) {
   winrt::init_apartment(winrt::apartment_type::multi_threaded);
-  if (argc == 2 && std::string_view(argv[1]) == "--native-guard") return maaend::native_guard::Watch();
   if (argc != 1) return 2;
   maaend::BridgeOptions options;
   // 与插件安装器提供的配置一致；只改变固定回环端口，不接受 URL。

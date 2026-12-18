@@ -459,20 +459,6 @@
         "exposure": "onDemand",
         "promptVisible": false,
         "unattended": "forbidden"
-      },
-      "connection.attach": {
-        "effect": "externalWrite",
-        "risk": "high",
-        "concurrency": "gameExclusive",
-        "concurrencySafe": false,
-        "modelUsage": "none",
-        "verification": "state",
-        "idempotency": "neverRetry",
-        "timeoutMs": 100000,
-        "deferred": true,
-        "exposure": "onDemand",
-        "promptVisible": false,
-        "unattended": "forbidden"
       }
     },
     "toolAliases": {
