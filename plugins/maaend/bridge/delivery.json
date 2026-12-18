@@ -22,6 +22,7 @@
     "api.search",
     "api.describe",
     "api.read",
-    "api.invoke"
+    "api.invoke",
+    "connection.attach"
   ]
 }

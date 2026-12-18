@@ -1,5 +1,6 @@
 #pragma once
 
+#include "native_runtime.hpp"
 #include "../bridge/winhttp_transport.h"
 #include "../bridge/generated/mcp_http.hpp"
 #include "native_catalog.hpp"
@@ -42,6 +43,7 @@ struct Tool {
 };
 
 inline constexpr Tool kTools[] = {
+    {"connection.attach", "在确认空闲后重连原版 MaaEnd，建立插件私有本体通道。restart=false 只检查；restart=true 重启宿主。额外的 force=true 明确允许结束未正常退出的空闲进程，可能丢失未保存的界面内容。", LR"({"type":"object","properties":{"restart":{"type":"boolean","default":false},"force":{"type":"boolean","default":false}},"additionalProperties":false})"},
     {"connection.status", "核对本机 MaaEnd 项目、版本与心跳。", kNoArgs},
     {"connection.connect", "连接本机正在运行的 MaaEnd 并核对项目和心跳。", kNoArgs},
     {"connection.catalog", "按分组分页查看 MaaEnd 实时任务、选项和适配器工具。", kSearchArgs},
@@ -73,6 +75,15 @@ inline Obj TaskStartSchema() {
 inline Obj InvokeSchema() {
   auto schema = Obj::Parse(kInvokeArgs);
   Array ids, conditions;
+  for (const auto& value : desktop::Host{}.methods) {
+    const auto item=value.GetObject();
+    if (item.GetNamedString(L"effect") == L"readOnly") continue;
+    ids.Append(item.Lookup(L"methodId"));
+    auto condition=Obj::Parse(LR"({"if":{"properties":{"methodId":{}},"required":["methodId"]},"then":{"properties":{"arguments":{}}}})");
+    condition.GetNamedObject(L"if").GetNamedObject(L"properties").GetNamedObject(L"methodId").Insert(L"const",item.Lookup(L"methodId"));
+    condition.GetNamedObject(L"then").GetNamedObject(L"properties").Insert(L"arguments",item.Lookup(L"inputSchema"));
+    conditions.Append(condition);
+  }
   for (const auto& value : Array::Parse(ToH(kMaaNativeCommands))) {
     const auto item = value.GetObject();
     if (!item.GetNamedBoolean(L"callable", false) || item.GetNamedString(L"effect") == L"readOnly") continue;
@@ -217,7 +228,9 @@ inline Obj Connection(BridgeContext& ctx) {
     unsigned mapped = 0;
     for (const auto& method : nativeHost.methods)
       if (method.GetObject().GetNamedBoolean(L"callable", false)) ++mapped;
-    InsertBool(result,L"nativeConnected",false);
+    const auto runtime=desktop::Fetch(ctx);
+    InsertBool(result,L"nativeConnected",runtime.connected);
+    InsertBool(result,L"requiresNativeReconnect",!runtime.connected);
     InsertInt(result,L"nativeCommandCount",nativeHost.methods.Size());
     InsertInt(result,L"nativeMappedCount",mapped);
     InsertBool(result,L"nativeMetadataOnly",mapped == 0);
@@ -236,7 +249,7 @@ struct Method {
   Obj declaration;
   std::wstring effect = L"readOnly";
   bool IsTool() const { return id.starts_with(L"tool."); }
-  bool IsNative() const { return id.starts_with(L"native."); }
+  bool IsNative() const { return id.starts_with(L"native.") || id.starts_with(L"desktop."); }
   std::wstring Key() const {
     if (reader == Reader::SettingRead || reader == Reader::SettingWrite) {
       auto begin=id.find(L'.')+1;
@@ -384,7 +397,7 @@ inline Obj Summary(const Method& method, const CatalogFetch& catalog) {
     InsertBool(item,L"metadataOnly",true);
   }
   if (method.reader == Reader::Native) {
-    InsertStr(item,L"transport",L"official-http");
+    InsertStr(item,L"transport",method.id.starts_with(L"desktop.") ? L"host-runtime" : L"official-http");
     InsertBool(item,L"metadataOnly",false);
     if (method.declaration.HasKey(L"relatedMethod")) item.Insert(L"relatedMethod",method.declaration.Lookup(L"relatedMethod"));
   }
@@ -623,6 +636,7 @@ inline Obj Registered(const Obj& args, bool search) {
 }
 
 inline Obj Invoke(BridgeContext& ctx, const std::string& name, const Obj& args) {
+  if (name == "connection.attach") return desktop::Attach(ctx,args.GetNamedBoolean(L"restart",false),args.GetNamedBoolean(L"force",false));
   if (name == "connection.status") return Connection(ctx);
   if (name == "connection.connect") return Connection(ctx);
   const bool search = name == "connection.catalog" || name == "api.search";

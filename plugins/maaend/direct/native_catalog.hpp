@@ -2,6 +2,7 @@
 #pragma once
 #include "../bridge/maaend_bridge_core.h"
 #include "generated/native_commands.hpp"
+#include "native_runtime.hpp"
 
 namespace maaend::native {
 using Obj = json::JsonObject;
@@ -11,8 +12,20 @@ using Val = json::JsonValue;
 struct Host {
   std::string version = kMaaNativeVersion;
   Arr methods = Arr::Parse(ToH(kMaaNativeCommands));
+  desktop::Host runtime;
 };
-inline Host Fetch(BridgeContext&) { return {}; }
+inline Host Fetch(BridgeContext& ctx) {
+  Host host;
+  host.runtime=desktop::Fetch(ctx);
+  const auto& runtime=host.runtime;
+  host.version += runtime.version + std::to_string(runtime.pid) + (runtime.connected ? ":attached" : ":detached");
+  for (const auto& value : runtime.methods) {
+    auto method=Obj::Parse(value.GetObject().Stringify());
+    method.Insert(L"callable",Val::CreateBooleanValue(runtime.connected));
+    host.methods.Append(method);
+  }
+  return host;
+}
 
 inline Obj Result(const json::IJsonValue& value) {
   auto result = MakeOk();
@@ -210,6 +223,12 @@ inline Obj Logs(BridgeContext& ctx, const Obj& args) {
 }
 
 inline Obj Invoke(BridgeContext& ctx, const Host& host, const std::wstring& id, const Obj& args) {
+  if (id.starts_with(L"desktop.")) {
+    const auto current=desktop::Fetch(ctx);
+    if (current.pid!=host.runtime.pid || current.version!=host.runtime.version || !current.connected)
+      return MakeError("catalog_conflict","桌面宿主会话已变化，请重新读取契约");
+    return desktop::Invoke(ctx,host.runtime,id,args);
+  }
   bool bound = false;
   for (auto v : host.methods) {
     auto entry = v.GetObject();
