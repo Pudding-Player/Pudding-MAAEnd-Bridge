@@ -424,6 +424,13 @@ inline Obj BridgeRequest(const Connection& connection, const std::string& path, 
   return object;
 }
 
+inline void NotifyHost(const std::string& path, const Obj& body) {
+  const auto connection = LoadConnection();
+  if (!connection.valid) return;
+  http_client::PostJson(connection.port, path, Stringify(body), connection.token, 5000,
+                        1024 * 1024);
+}
+
 inline Host Fetch(BridgeContext& ctx) {
   (void)ctx;
   Host host;
@@ -550,7 +557,8 @@ inline Obj Connect(BridgeContext& ctx) {
     return MakeError("bridge_prepare_failed", error);
   const std::filesystem::path injector = runtime_dir / runtime_policy::kInjectorName;
   std::wstring command = L"\"" + injector.wstring() + L"\" --pid " + std::to_wstring(pid) +
-                         L" --port " + std::to_wstring(port);
+                         L" --port " + std::to_wstring(port) + L" --upstream " +
+                         std::to_wstring(upstream_port);
   std::vector<wchar_t> command_line(command.begin(), command.end());
   command_line.push_back(L'\0');
   STARTUPINFOW startup{};

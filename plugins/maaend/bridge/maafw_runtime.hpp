@@ -12,7 +12,15 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <commctrl.h>
+#include <objbase.h>
+#include <shellapi.h>
 #include <tlhelp32.h>
+#include <wincodec.h>
+#include <winhttp.h>
+#include <winrt/Windows.Data.Xml.Dom.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.UI.Notifications.h>
 
 #include "maaend_bridge_core.h"
 #include "generated/maafw_api.hpp"
@@ -20,18 +28,27 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <cwctype>
 #include <deque>
+#include <filesystem>
+#include <fstream>
+#include <future>
 #include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <tuple>
 #include <vector>
 
 namespace maaend::runtime {
@@ -194,12 +211,31 @@ inline const std::map<std::string, std::vector<std::wstring>>& ModuleCandidates(
   return table;
 }
 
+inline HMODULE LoadSiblingFrameworkModule(const std::wstring& name) {
+  HMODULE handle = GetModuleHandleW(name.c_str());
+  if (handle) return handle;
+  if (name != L"MaaToolkit.dll" && name != L"MaaAgentClient.dll" &&
+      name != L"MaaAgentServer.dll")
+    return nullptr;
+  HMODULE framework = GetModuleHandleW(L"MaaFramework.dll");
+  if (!framework) return nullptr;
+  wchar_t buffer[32768]{};
+  const DWORD length = GetModuleFileNameW(framework, buffer, 32768);
+  if (!length || length >= 32768) return nullptr;
+  std::filesystem::path dir = std::filesystem::path(std::wstring(buffer, length)).parent_path();
+  const auto full = dir / name;
+  const DWORD attributes = GetFileAttributesW(full.c_str());
+  if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY))
+    return nullptr;
+  return LoadLibraryExW(full.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+}
+
 inline ResolvedFunction ResolveFunction(const std::string& name, const std::string& module) {
   ResolvedFunction out;
   const auto found = ModuleCandidates().find(module);
   if (found == ModuleCandidates().end()) return out;
   for (const auto& candidate : found->second) {
-    HMODULE handle = GetModuleHandleW(candidate.c_str());
+    HMODULE handle = LoadSiblingFrameworkModule(candidate);
     if (!handle) continue;
     FARPROC proc = GetProcAddress(handle, name.c_str());
     if (!proc) continue;
@@ -652,6 +688,9 @@ inline uint64_t InvokeRawC(Fn fn, const std::vector<uint64_t>& args) {
   }
 }
 
+#include "host_runtime.hpp"
+#include "callback_runtime.hpp"
+
 // ---------------------------------------------------------------------------
 // 结果描述与目录版本
 // ---------------------------------------------------------------------------
@@ -719,12 +758,17 @@ inline bool MethodCallable(const Obj& method) {
 }
 
 inline std::string CatalogVersion() {
-  std::string material = std::string(kMaaFwApiVersion) + "|" +
+  std::string material = std::string(kMaaFwApiVersion) + "|" + kMaaHostCommandsVersion + "|" +
                          runtime_policy::kPolicyRevision + "|" + HelperMethodIds();
   for (const auto& method : Metadata()) {
     material += "|";
     material += ToUtf8(method.GetNamedString(L"methodId"));
     material += MethodPresent(method) ? "+" : "-";
+  }
+  for (const auto& method : host::HostMetadata()) {
+    material += "|";
+    material += ToUtf8(method.GetNamedString(L"methodId"));
+    material += "+";
   }
   return Sha256Hex(material);
 }
@@ -841,6 +885,15 @@ inline Obj DescribeItem(const Obj& method) {
     InsertBool(entry, L"required", true);
     parameters.Append(entry);
   }
+  if (properties.HasKey(L"callback")) {
+    Obj entry;
+    InsertStrUtf8(entry, L"name", "callback");
+    InsertStrUtf8(entry, L"type", "object");
+    if (properties.GetNamedObject(L"callback").HasKey(L"description"))
+      entry.Insert(L"description", properties.GetNamedObject(L"callback").Lookup(L"description"));
+    InsertBool(entry, L"required", true);
+    parameters.Append(entry);
+  }
   item.Insert(L"parameters", parameters);
   Obj result = item.GetNamedObject(L"resultContract");
   Obj guide;
@@ -912,6 +965,15 @@ inline Obj Catalog(const Obj& args) {
                        ToUtf8(method.GetNamedString(L"module"));
     consider(item, text);
   }
+  for (const auto& method : host::HostMetadata()) {
+    const auto item = host::HostCatalogItem(method, true);
+    std::string text = ToUtf8(method.GetNamedString(L"methodId")) + " " +
+                       ToUtf8(method.GetNamedString(L"name")) + " " +
+                       ToUtf8(method.GetNamedString(L"summary")) + " " +
+                       "本体 · " + ToUtf8(method.GetNamedString(L"group")) + " " +
+                       host::HostSourceText(method);
+    consider(item, text);
+  }
   for (const auto& id : {"runtime.events", "runtime.handles"}) {
     const auto item = HelperCatalogItem(id);
     consider(item, id + std::string(" 注入桥 运行状态 ") + id);
@@ -947,6 +1009,13 @@ inline Obj Describe(const Obj& args) {
   if (IsHelperMethod(method_id)) {
     Obj out = MakeOk();
     const auto item = DescribeHelper(method_id);
+    for (const auto& entry : item) out.Insert(entry.Key(), entry.Value());
+    InsertStrUtf8(out, L"catalogVersion", CatalogVersion());
+    return out;
+  }
+  if (host::IsHostMethodId(method_id)) {
+    Obj out = MakeOk();
+    const auto item = host::HostDescribe(host::HostMethodIndex().at(method_id));
     for (const auto& entry : item) out.Insert(entry.Key(), entry.Value());
     InsertStrUtf8(out, L"catalogVersion", CatalogVersion());
     return out;
@@ -1040,6 +1109,21 @@ inline Obj Invoke(const std::string& path, const Obj& args) {
       return RuntimeError("read_requires_read", "该接口只读，请使用 /runtime/read。");
     return InvokeHelper(method_id, call_args);
   }
+  if (host::IsHostMethodId(method_id)) {
+    const Obj host_method = host::HostMethodIndex().at(method_id);
+    const std::string host_effect = ToUtf8(host_method.GetNamedString(L"effect"));
+    if (path == "/runtime/read" && host_effect != "readOnly")
+      return RuntimeError("write_requires_invoke", "此接口会改变宿主状态，请使用 /runtime/invoke。");
+    if (path == "/runtime/invoke" && host_effect == "readOnly")
+      return RuntimeError("read_requires_read", "此接口只读，请使用 /runtime/read。");
+    if (path == "/runtime/invoke") {
+      std::string version;
+      if (!ReadStringArg(args, L"catalogVersion", version, true, 128) ||
+          version != CatalogVersion())
+        return RuntimeError("catalog_conflict", "本体接口目录已变化，请重新读取契约。");
+    }
+    return host::HostInvoke(method_id, call_args);
+  }
   const auto found = MethodIndex().find(method_id);
   if (found == MethodIndex().end())
     return RuntimeError("method_not_found", "当前已知接口目录中没有该方法。");
@@ -1068,6 +1152,23 @@ inline Obj Invoke(const std::string& path, const Obj& args) {
     const auto param = value.GetObject();
     if (param.GetNamedBoolean(L"hidden", false)) continue;
     visible.insert(ToUtf8(param.GetNamedString(L"name")));
+  }
+  callback::CallbackContext* callback_context = nullptr;
+  if (const char* callback_kind = callback::CallbackKindForMethod(name)) {
+    visible.insert("callback");
+    Obj callback_spec;
+    if (!TryGetObject(call_args, L"callback", callback_spec))
+      return RuntimeError("invalid_argument", "该接口需要 callback 回调配置对象。");
+    std::string callback_error;
+    callback_context = callback::CreateContext(callback_kind, callback_spec, callback_error);
+    if (!callback_context) return RuntimeError("invalid_argument", callback_error);
+    if (name == "MaaCustomControllerCreateV2") {
+      uint64_t struct_size = 0;
+      if (call_args.HasKey(L"struct_size") &&
+          ReadUnsigned(call_args.Lookup(L"struct_size"), struct_size) &&
+          struct_size > sizeof(callback::CustomControllerCallbacks))
+        return RuntimeError("invalid_argument", "struct_size 超出桥支持的回调表长度。");
+    }
   }
   for (const auto& entry : call_args) {
     if (!visible.contains(ToUtf8(entry.Key())))
@@ -1103,7 +1204,7 @@ inline Obj Invoke(const std::string& path, const Obj& args) {
     const bool auto_size = type == "u64" && name_utf8 == "size" && hidden;
     if (hidden && type != "trans-arg" && type != "option-size" && type != "event-sink" &&
         type != "cancel-callback" && type != "userdata" && type != "out-array" &&
-        type.rfind("out-", 0) != 0 && !auto_size)
+        type != "callback-pointer" && type.rfind("out-", 0) != 0 && !auto_size)
       return RuntimeError("unsupported_signature", "参数编码尚未支持：" + type);
     if (!hidden && !call_args.HasKey(ToH(name_utf8)))
       return RuntimeError("invalid_argument", "缺少必填参数：" + name_utf8);
@@ -1206,7 +1307,20 @@ inline Obj Invoke(const std::string& path, const Obj& args) {
       slots[index] = reinterpret_cast<uint64_t>(&OnMaaEvent);
       has_pending_size = false;
     } else if (type == "trans-arg") {
-      slots[index] = reinterpret_cast<uint64_t>(pending_sink);
+      slots[index] = pending_sink ? reinterpret_cast<uint64_t>(pending_sink)
+                                  : reinterpret_cast<uint64_t>(callback_context);
+      has_pending_size = false;
+    } else if (type == "callback-pointer") {
+      if (name_utf8 == "recognition")
+        slots[index] = reinterpret_cast<uint64_t>(&callback::OnCustomRecognition);
+      else if (name_utf8 == "action")
+        slots[index] = reinterpret_cast<uint64_t>(&callback::OnCustomAction);
+      else if (name_utf8 == "controller")
+        slots[index] = reinterpret_cast<uint64_t>(&callback::ControllerCallbacks());
+      else if (name_utf8 == "controller_arg")
+        slots[index] = reinterpret_cast<uint64_t>(callback_context);
+      else
+        return RuntimeError("unsupported_signature", "未知回调参数：" + name_utf8);
       has_pending_size = false;
     } else if (type == "cancel-callback") {
       slots[index] = reinterpret_cast<uint64_t>(&OnCancelCallback);
@@ -1330,7 +1444,9 @@ inline Obj Invoke(const std::string& path, const Obj& args) {
       result = Val::CreateNullValue();
     } else {
       const std::string handle_type = ToUtf8(result_meta.GetNamedString(L"handleType"));
-      const bool owned = name.ends_with("Create") || name == "MaaContextClone";
+      const bool owned = name.ends_with("Create") || name.find("CreateV2") != std::string::npos ||
+                         name.ends_with("CreateTcp") || name.ends_with("CreateFromLibrary") ||
+                         name == "MaaContextClone";
       std::string parent;
       if (method.GetNamedBoolean(L"borrowedFromFirstParam", false)) parent = first_handle_id;
       const std::string id =

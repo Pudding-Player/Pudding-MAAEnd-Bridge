@@ -47,7 +47,8 @@ struct Route {
 inline const std::vector<Route>& Routes() {
   static const std::vector<Route> routes = {
       {"/status"},        {"/runtime/catalog"}, {"/runtime/describe"},
-      {"/runtime/read"},  {"/runtime/invoke"},  {"/bridge/stop"},
+      {"/runtime/read"},  {"/runtime/invoke"},  {"/runtime/host/secrets"},
+      {"/runtime/host/prestop"}, {"/bridge/stop"},
   };
   return routes;
 }
@@ -219,6 +220,11 @@ inline Obj BuildStatus() {
     ++total;
     if (runtime::MethodCallable(method)) ++callable;
   }
+  for (const auto& method : runtime::host::HostMetadata()) {
+    (void)method;
+    ++total;
+    ++callable;
+  }
   InsertInt(out, L"methodCount", total);
   InsertInt(out, L"callableCount", callable);
   Arr modules;
@@ -353,6 +359,37 @@ inline void HandleClient(SOCKET socket) {
       response = runtime::Invoke("/runtime/read", args);
     } else if (request.path == "/runtime/invoke") {
       response = runtime::Invoke("/runtime/invoke", args);
+    } else if (request.path == "/runtime/host/secrets") {
+      Arr secrets;
+      if (!TryGetArray(args, L"secrets", secrets)) {
+        response = runtime::RuntimeError("invalid_argument", "secrets 必须是字符串数组。");
+      } else {
+        std::vector<std::string> values;
+        bool valid = true;
+        for (const auto& value : secrets) {
+          if (value.ValueType() != runtime::JsonValueType::String) {
+            valid = false;
+            break;
+          }
+          values.push_back(ToUtf8(value.GetString()));
+        }
+        if (!valid) {
+          response = runtime::RuntimeError("invalid_argument", "secrets 必须是字符串数组。");
+        } else {
+          runtime::host::AddLogSecrets(values);
+          response = MakeOk();
+        }
+      }
+    } else if (request.path == "/runtime/host/prestop") {
+      std::string instanceId;
+      bool stop = false;
+      if (!runtime::ReadStringArg(args, L"instanceId", instanceId, true, 128) ||
+          !TryGetBool(args, L"stop", stop)) {
+        response = runtime::RuntimeError("invalid_argument", "需要 instanceId 与 stop。");
+      } else {
+        runtime::host::SetPreActionStop(instanceId, stop);
+        response = MakeOk();
+      }
     } else if (request.path == "/bridge/stop") {
       state.stop.store(true);
       response = MakeOk();
@@ -419,12 +456,15 @@ inline int StopRuntimeBridge() {
   state.running.store(false);
   state.token.clear();
   state.port = 0;
+  runtime::host::SetUpstreamPort(0);
   state.stop.store(false);
   return runtime_policy::kResultOk;
 }
 
-inline int StartRuntimeBridge(uint32_t port, const std::string& token) {
+inline int StartRuntimeBridge(uint32_t port, const std::string& token,
+                              uint32_t upstream_port = 12701) {
   if (port == 0 || port > 65535) return runtime_policy::kResultInvalidPort;
+  if (upstream_port == 0 || upstream_port > 65535) return runtime_policy::kResultInvalidPort;
   if (!ValidToken(token)) return runtime_policy::kResultInvalidToken;
   StopRuntimeBridge();
   auto& state = State();
@@ -445,6 +485,8 @@ inline int StartRuntimeBridge(uint32_t port, const std::string& token) {
     ::closesocket(listener);
     return runtime_policy::kResultStartFailed;
   }
+  runtime::host::PrimeOptionalModules();
+  runtime::host::SetUpstreamPort(static_cast<uint16_t>(upstream_port));
   state.listener = listener;
   state.token = token;
   state.port = static_cast<uint16_t>(port);

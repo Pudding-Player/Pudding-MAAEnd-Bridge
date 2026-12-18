@@ -4,8 +4,8 @@
 
 namespace maaend::runtime_policy {
 
-inline constexpr const char* kPolicyRevision = "2026-12-18.1";
-inline constexpr const char* kBridgeVersion = "0.5.0-injected";
+inline constexpr const char* kPolicyRevision = "2026-12-18.2";
+inline constexpr const char* kBridgeVersion = "0.6.0-injected";
 inline constexpr int kDefaultPort = 23121;
 inline constexpr const char* kTokenEnv = "MAAEND_BRIDGE_TOKEN";
 inline constexpr const wchar_t* kPipePrefix = L"\\\\.\\pipe\\Pudding.MaaEndBridge.";

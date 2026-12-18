@@ -2,8 +2,8 @@
 
 #include "../bridge/winhttp_transport.h"
 #include "../bridge/generated/mcp_http.hpp"
-#include "native_catalog.hpp"
 #include "runtime_bridge.hpp"
+#include "native_catalog.hpp"
 #include "generated/config_fields.hpp"
 #include <cmath>
 #include <regex>
@@ -395,8 +395,14 @@ inline std::vector<Method> Methods(const CatalogFetch& catalog, const native::Ho
     methods.push_back({id, Field(def, L"title"), L"适配器工具", Field(def, L"summary"),
                        reader, def, effect});
   }
+  std::set<std::wstring> injectedIds;
+  for (const auto& value : injected.methods) {
+    const auto method = value.GetObject();
+    injectedIds.insert(Field(method, L"methodId"));
+  }
   for (const auto& value : host.methods) {
     const auto method = value.GetObject();
+    if (injectedIds.contains(Field(method, L"methodId"))) continue;
     methods.push_back({Field(method,L"methodId"),Field(method,L"displayName"),L"本体 · " + Field(method,L"group"),
       Field(method,L"summary"),method.GetNamedBoolean(L"callable",false) ? Reader::Native : Reader::None,
       method,Field(method,L"effect")});

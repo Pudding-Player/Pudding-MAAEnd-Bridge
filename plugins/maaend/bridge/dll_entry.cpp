@@ -72,7 +72,7 @@ void HandlePipeClient(HANDLE pipe) {
         strnlen(request.token, maaend::control::kTokenMax);
     const std::string token(request.token, length);
     result = static_cast<unsigned>(maaend::runtime_server::StartRuntimeBridge(
-        request.port, token));
+        request.port, token, request.upstreamPort));
   } else {
     result = static_cast<unsigned>(maaend::runtime_server::StopRuntimeBridge());
   }

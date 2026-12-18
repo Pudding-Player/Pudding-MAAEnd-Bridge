@@ -14,5 +14,5 @@ Pudding 能访问桥、桥能访问 MaaEnd 本地服务、自动化框架已初�
 
 连接需要用户先启动 MaaEnd 并开启本机 Web 服务。`connection.connect` 经本机服务端口定位 x64 宿主进程，把随插件的 `maaend_bridge.dll` 与 `maaend_injector.exe` 复制到插件数据目录，由注入器向宿主映射 DLL 并通过仅当前用户的命名管道下发回环端口与随机令牌。连接文件保存在插件数据目录的 `runtime-bridge.json`。
 
-注入只使用一次 `LoadLibraryW`，不启动、重启或结束 MaaEnd，不修改宿主文件，不创建 WebView2 调试端口、系统过滤规则或守护进程。宿主内已载入另一份或旧版本桥时，连接会提示关闭并重新打开 MaaEnd 后再试；不要尝试结束宿主或重复注入。连接后 `connection.status` 会返回 `injected`、`frameworkVersion`、`runtimeMethodCount` 与 `injectedError` 等状态，用于区分业务服务可达、注入桥就绪和框架对象可调用。
+注入只使用一次 `LoadLibraryW`，不启动、重启或结束 MaaEnd，不修改宿主文件，不创建 WebView2 调试端口、系统过滤规则或守护进程。注入器会同时传入宿主官方 HTTP 端口，供宿主命令适配层读取实例状态、配置快照、截图和回调同步；日志脱敏密钥与前置程序停止标志由提供者同步到注入桥。宿主内已载入另一份或旧版本桥时，连接会提示关闭并重新打开 MaaEnd 后再试；不要尝试结束宿主或重复注入。连接后 `connection.status` 会返回 `injected`、`frameworkVersion`、`runtimeMethodCount` 与 `injectedError` 等状态，用于区分业务服务可达、注入桥就绪和框架对象可调用。
 

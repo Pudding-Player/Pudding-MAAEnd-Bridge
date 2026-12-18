@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/MaaXYZ/MXU",
   "sourceCommit": "ca0c09fc95b0496a33915842618787a20688013e",
-  "catalogVersion": "bf513920de24f6fec7af588fa374d25ed03da3a79e8822a9d9319185c6fc281b",
+  "catalogVersion": "211cfe7d57b0f958697a7bd8d1dc7cdd9296dfc6ec106494f23c95f34a31e9cd",
   "methods": [
     {
       "methodId": "native.register_log_secrets",
@@ -92,7 +92,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> Result<String, String>"
+      "returnType": "-> Result<String, String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.maa_set_resource_dir",
@@ -114,7 +115,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<(), String>"
+      "returnType": "-> Result<(), String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.maa_get_version",
@@ -146,7 +148,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> Result<VersionCheckResult, String>"
+      "returnType": "-> Result<VersionCheckResult, String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.maa_find_adb_devices",
@@ -485,7 +488,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<Option<String>, String>"
+      "returnType": "-> Result<Option<String>, String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.maa_destroy_resource",
@@ -509,7 +513,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<(), String>"
+      "returnType": "-> Result<(), String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.maa_run_task",
@@ -770,7 +775,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<i64, String>"
+      "returnType": "-> Result<i64, String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.maa_get_cached_image",
@@ -1037,7 +1043,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<String, String>"
+      "returnType": "-> Result<String, String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.read_local_file_base64",
@@ -1059,7 +1066,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<String, String>"
+      "returnType": "-> Result<String, String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.local_file_exists",
@@ -1081,7 +1089,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<bool, String>"
+      "returnType": "-> Result<bool, String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.get_exe_dir",
@@ -1140,7 +1149,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> Result<u64, String>"
+      "returnType": "-> Result<u64, String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.get_cwd",
@@ -1156,7 +1166,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> Result<String, String>"
+      "returnType": "-> Result<String, String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.check_exe_path",
@@ -1172,7 +1183,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> Option<String>"
+      "returnType": "-> Option<String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.set_executable",
@@ -1194,7 +1206,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<(), String>"
+      "returnType": "-> Result<(), String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.export_logs",
@@ -1231,7 +1244,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> Result<String, String>"
+      "returnType": "-> Result<String, String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.maa_get_instance_state",
@@ -1357,7 +1371,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": ""
+      "returnType": "",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.push_log",
@@ -1574,7 +1589,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<(), String>"
+      "returnType": "-> Result<(), String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.clear_run_history",
@@ -1624,7 +1640,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<(), ExtractError>"
+      "returnType": "-> Result<(), ExtractError>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.validate_update_target",
@@ -1646,7 +1663,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<(), String>"
+      "returnType": "-> Result<(), String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.check_changes_json",
@@ -1668,7 +1686,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<Option<ChangesJson>, String>"
+      "returnType": "-> Result<Option<ChangesJson>, String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.apply_incremental_update",
@@ -1701,7 +1720,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<(), String>"
+      "returnType": "-> Result<(), String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.apply_full_update",
@@ -1727,7 +1747,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<(), ApplyUpdateError>"
+      "returnType": "-> Result<(), ApplyUpdateError>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.cleanup_extract_dir",
@@ -1749,7 +1770,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<(), String>"
+      "returnType": "-> Result<(), String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.fallback_update",
@@ -1779,7 +1801,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<String, String>"
+      "returnType": "-> Result<String, String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.move_update_package_to_old",
@@ -1801,7 +1824,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<(), String>"
+      "returnType": "-> Result<(), String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.cleanup_update_artifacts",
@@ -1827,7 +1851,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<(), String>"
+      "returnType": "-> Result<(), String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.current_exe_exists",
@@ -1843,7 +1868,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> bool"
+      "returnType": "-> bool",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.get_github_release_by_version",
@@ -1893,7 +1919,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<Option<GitHubRelease>, String>"
+      "returnType": "-> Result<Option<GitHubRelease>, String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.download_file",
@@ -1939,7 +1966,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<DownloadResult, String>"
+      "returnType": "-> Result<DownloadResult, String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.cancel_download",
@@ -1961,7 +1989,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<(), String>"
+      "returnType": "-> Result<(), String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.is_elevated",
@@ -1993,7 +2022,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> bool"
+      "returnType": "-> bool",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.is_autostart",
@@ -2009,7 +2039,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> bool"
+      "returnType": "-> bool",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.get_start_instance",
@@ -2025,7 +2056,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> Option<String>"
+      "returnType": "-> Option<String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.has_quit_after_run_flag",
@@ -2041,7 +2073,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> bool"
+      "returnType": "-> bool",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.should_skip_startup_tasks",
@@ -2057,7 +2090,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> bool"
+      "returnType": "-> bool",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.restart_as_admin",
@@ -2095,7 +2129,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<bool, String>"
+      "returnType": "-> Result<bool, String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.open_file",
@@ -2117,7 +2152,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<(), String>"
+      "returnType": "-> Result<(), String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.run_and_wait",
@@ -2139,7 +2175,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<i32, String>"
+      "returnType": "-> Result<i32, String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.set_pre_action_stop",
@@ -2223,7 +2260,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<i32, String>"
+      "returnType": "-> Result<i32, String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.run_pretask",
@@ -2290,7 +2328,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> bool"
+      "returnType": "-> bool",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.get_process_path_from_hwnd",
@@ -2312,7 +2351,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<String, String>"
+      "returnType": "-> Result<String, String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.retry_load_maa_library",
@@ -2328,7 +2368,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> Result<String, String>"
+      "returnType": "-> Result<String, String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.check_vcredist_missing",
@@ -2344,7 +2385,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> bool"
+      "returnType": "-> bool",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.autostart_enable",
@@ -2360,7 +2402,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> Result<(), String>"
+      "returnType": "-> Result<(), String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.autostart_disable",
@@ -2376,7 +2419,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> Result<(), String>"
+      "returnType": "-> Result<(), String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.autostart_is_enabled",
@@ -2392,7 +2436,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> bool"
+      "returnType": "-> bool",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.get_arch",
@@ -2408,7 +2453,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> String"
+      "returnType": "-> String",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.get_os",
@@ -2440,7 +2486,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> SystemInfo"
+      "returnType": "-> SystemInfo",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.get_web_server_port",
@@ -2472,7 +2519,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> Option<String>"
+      "returnType": "-> Option<String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.get_webview2_dir",
@@ -2488,7 +2536,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> WebView2DirInfo"
+      "returnType": "-> WebView2DirInfo",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.set_minimize_to_tray",
@@ -2510,7 +2559,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": ""
+      "returnType": "",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.get_minimize_to_tray",
@@ -2526,7 +2576,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> bool"
+      "returnType": "-> bool",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.update_tray_icon",
@@ -2548,7 +2599,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<(), String>"
+      "returnType": "-> Result<(), String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.update_tray_tooltip",
@@ -2570,7 +2622,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<(), String>"
+      "returnType": "-> Result<(), String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.get_config_snapshot",
@@ -2688,7 +2741,8 @@
         "required": [],
         "additionalProperties": false
       },
-      "returnType": "-> Result<Option<ConfigRecoveryNotice>, String>"
+      "returnType": "-> Result<Option<ConfigRecoveryNotice>, String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.send_system_notification",
@@ -2714,7 +2768,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": "-> Result<(), String>"
+      "returnType": "-> Result<(), String>",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.telemetry_init",
@@ -2736,7 +2791,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": ""
+      "returnType": "",
+      "bridgeRuntime": true
     },
     {
       "methodId": "native.telemetry_set_enabled",
@@ -2758,7 +2814,8 @@
         ],
         "additionalProperties": false
       },
-      "returnType": ""
+      "returnType": "",
+      "bridgeRuntime": true
     }
   ]
 }

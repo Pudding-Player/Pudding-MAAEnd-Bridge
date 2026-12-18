@@ -246,6 +246,7 @@ inline Obj MappedDesktop(BridgeContext& ctx, const std::wstring& id, const Obj& 
     bool ok = false;
     if (!reply.http_ok() || !ParseJsonObject(reply.body, receipt) || !TryGetBool(receipt, L"ok", ok) || !ok)
       return BadReply();
+    maaend::direct::runtime::NotifyHost("/runtime/host/secrets", body);
     return Result(Val::CreateNullValue());
   }
   if (id == L"native.push_log") {
@@ -266,6 +267,10 @@ inline Obj MappedDesktop(BridgeContext& ctx, const std::wstring& id, const Obj& 
     bool ok = false;
     if (!reply.http_ok() || !ParseJsonObject(reply.body, receipt) || !TryGetBool(receipt, L"ok", ok) || !ok)
       return BadReply();
+    Obj sync;
+    InsertStrUtf8(sync, L"instanceId", instanceId);
+    InsertBool(sync, L"stop", stop);
+    maaend::direct::runtime::NotifyHost("/runtime/host/prestop", sync);
     return Result(Val::CreateNullValue());
   }
   if (id == L"native.run_pretask") {

@@ -16,7 +16,7 @@
 
 ## 能力
 
-- **注入式本体桥**：`maaend_injector.exe` 将 `maaend_bridge.dll` 映射进正在运行的 MaaEnd 宿主进程；宿主内的桥服务在回环端口上按认证契约暴露已加载的 MaaFramework、MaaToolkit、MaaAgentClient 等模块的全部登记 C API（`maafw.*`），由固定签名元数据完成 JSON 参数与句柄映射。桥不扫描 Rust 私有内存，不创建调试端口或系统过滤规则。
+- **注入式本体桥**：`maaend_injector.exe` 将 `maaend_bridge.dll` 映射进正在运行的 MaaEnd 宿主进程；宿主内的桥服务在回环端口上按认证契约暴露已加载的 MaaFramework、MaaToolkit、MaaAgentClient、MaaAgentServer 等模块的全部登记 C API（`maafw.*`），由固定签名元数据完成 JSON 参数与句柄映射；同时按 MXU 注册的原子语义适配其余 57 个桌面命令（`native.*`）。自定义识别/动作与自定义控制器通过桥侧回环 HTTP 或固定结果回调配置接入。桥不扫描 Rust 私有内存，不创建调试端口或系统过滤规则。
 - **本机服务桥与提供者**：stdio 提供者继续经 MaaEnd 官方本机 HTTP 服务开放任务、选项、配置、实例与状态契约，并转发注入桥的框架函数调用。原有 HTTP 诊断桥 `maaend-bridge.exe` 保留用于独立排查。
 - **插件**（`plugins/maaend/`）：工具清单与领域技能，Pudding 据此发现和调用 MaaEnd 的任务、选项、配置及宿主内框架接口。
 

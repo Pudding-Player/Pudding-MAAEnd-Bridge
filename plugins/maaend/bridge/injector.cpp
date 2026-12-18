@@ -179,6 +179,7 @@ bool ParseNumber(const wchar_t* text, unsigned long& out) {
 int wmain(int argc, wchar_t** argv) {
   DWORD requested_pid = 0;
   unsigned long port = static_cast<unsigned long>(maaend::runtime_policy::kDefaultPort);
+  unsigned long upstream_port = 12701;
   for (int i = 1; i < argc; ++i) {
     const std::wstring arg = argv[i];
     if (arg == L"--pid") {
@@ -195,6 +196,13 @@ int wmain(int argc, wchar_t** argv) {
         return maaend::runtime_policy::kExitInvalidPort;
       }
       port = value;
+    } else if (arg == L"--upstream") {
+      unsigned long value = 0;
+      if (i + 1 >= argc || !ParseNumber(argv[++i], value) || value > 65535) {
+        Fail(L"--upstream 需要 1 到 65535 的端口。");
+        return maaend::runtime_policy::kExitInvalidPort;
+      }
+      upstream_port = value;
     } else {
       Fail(L"未知参数：" + arg);
       return maaend::runtime_policy::kExitInvalidArgument;
@@ -345,6 +353,7 @@ int wmain(int argc, wchar_t** argv) {
   request.abiVersion = maaend::control::kAbiVersion;
   request.command = maaend::control::kCommandStart;
   request.port = static_cast<uint32_t>(port);
+  request.upstreamPort = static_cast<uint32_t>(upstream_port);
   if (token.size() + 1 > sizeof(request.token)) {
     ::CloseHandle(pipe);
     ::CloseHandle(process);

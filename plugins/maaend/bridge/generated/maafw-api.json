@@ -1,7 +1,7 @@
 {
   "upstream": "https://github.com/MaaXYZ/maa-framework-rs@a6fb8ccb06564ee917e470bd28f6da5f52a8a8a2",
   "source": "C:/Users/myc/.cargo/git/checkouts/maa-framework-rs-2f4251fe4fd0b936/a6fb8cc/maa-framework-sys/src/bindings/dynamic_bindings.rs",
-  "catalogVersion": "1ad0bf8c02b80102c809bc4228ba194ad60238ce6059b2b773b033bd084afafd",
+  "catalogVersion": "8abc6473176aa5f67abe5d513ecd31220f817d7f5daad5a8171a3fc42d2b983c",
   "methods": [
     {
       "methodId": "maafw.MaaTaskerCreate",
@@ -1782,7 +1782,7 @@
         },
         {
           "name": "recognition",
-          "type": "unsupported-callback",
+          "type": "callback-pointer",
           "hidden": true
         },
         {
@@ -1804,15 +1804,19 @@
           },
           "name": {
             "type": "string"
+          },
+          "callback": {
+            "type": "object",
+            "description": "桥侧回调配置：识别/自定义动作支持 {mode:'http',url:'http://127.0.0.1:端口/路径'} 或 {mode:'fixed',return:true,box:[x,y,w,h],detail:'...'}；自定义控制器仅支持 {mode:'http',url:'...'}。"
           }
         },
         "required": [
           "res",
-          "name"
+          "name",
+          "callback"
         ],
         "additionalProperties": false
-      },
-      "unsupportedReason": "需要宿主进程内的自定义回调代码，JSON 接口无法提供；请改用 Agent 进程或自定义控制器库。"
+      }
     },
     {
       "methodId": "maafw.MaaResourceUnregisterCustomRecognition",
@@ -1911,7 +1915,7 @@
         },
         {
           "name": "action",
-          "type": "unsupported-callback",
+          "type": "callback-pointer",
           "hidden": true
         },
         {
@@ -1933,15 +1937,19 @@
           },
           "name": {
             "type": "string"
+          },
+          "callback": {
+            "type": "object",
+            "description": "桥侧回调配置：识别/自定义动作支持 {mode:'http',url:'http://127.0.0.1:端口/路径'} 或 {mode:'fixed',return:true,box:[x,y,w,h],detail:'...'}；自定义控制器仅支持 {mode:'http',url:'...'}。"
           }
         },
         "required": [
           "res",
-          "name"
+          "name",
+          "callback"
         ],
         "additionalProperties": false
-      },
-      "unsupportedReason": "需要宿主进程内的自定义回调代码，JSON 接口无法提供；请改用 Agent 进程或自定义控制器库。"
+      }
     },
     {
       "methodId": "maafw.MaaResourceUnregisterCustomAction",
@@ -3371,12 +3379,12 @@
       "params": [
         {
           "name": "controller",
-          "type": "unsupported-callback",
+          "type": "callback-pointer",
           "hidden": true
         },
         {
           "name": "controller_arg",
-          "type": "unsupported-callback",
+          "type": "callback-pointer",
           "hidden": true
         }
       ],
@@ -3386,11 +3394,17 @@
       },
       "inputSchema": {
         "type": "object",
-        "properties": {},
-        "required": [],
+        "properties": {
+          "callback": {
+            "type": "object",
+            "description": "桥侧回调配置：识别/自定义动作支持 {mode:'http',url:'http://127.0.0.1:端口/路径'} 或 {mode:'fixed',return:true,box:[x,y,w,h],detail:'...'}；自定义控制器仅支持 {mode:'http',url:'...'}。"
+          }
+        },
+        "required": [
+          "callback"
+        ],
         "additionalProperties": false
-      },
-      "unsupportedReason": "需要宿主进程内的自定义回调代码，JSON 接口无法提供；请改用 Agent 进程或自定义控制器库。"
+      }
     },
     {
       "methodId": "maafw.MaaCustomControllerCreateV2",
@@ -3404,12 +3418,12 @@
       "params": [
         {
           "name": "controller",
-          "type": "unsupported-callback",
+          "type": "callback-pointer",
           "hidden": true
         },
         {
           "name": "controller_arg",
-          "type": "unsupported-callback",
+          "type": "callback-pointer",
           "hidden": true
         },
         {
@@ -3439,15 +3453,19 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
+          },
+          "callback": {
+            "type": "object",
+            "description": "桥侧回调配置：识别/自定义动作支持 {mode:'http',url:'http://127.0.0.1:端口/路径'} 或 {mode:'fixed',return:true,box:[x,y,w,h],detail:'...'}；自定义控制器仅支持 {mode:'http',url:'...'}。"
           }
         },
         "required": [
           "abi_version",
-          "struct_size"
+          "struct_size",
+          "callback"
         ],
         "additionalProperties": false
-      },
-      "unsupportedReason": "需要宿主进程内的自定义回调代码，JSON 接口无法提供；请改用 Agent 进程或自定义控制器库。"
+      }
     },
     {
       "methodId": "maafw.MaaCustomControllerCreateFromLibrary",
@@ -8998,7 +9016,7 @@
         },
         {
           "name": "recognition",
-          "type": "unsupported-callback",
+          "type": "callback-pointer",
           "hidden": true
         },
         {
@@ -9015,14 +9033,18 @@
         "properties": {
           "name": {
             "type": "string"
+          },
+          "callback": {
+            "type": "object",
+            "description": "桥侧回调配置：识别/自定义动作支持 {mode:'http',url:'http://127.0.0.1:端口/路径'} 或 {mode:'fixed',return:true,box:[x,y,w,h],detail:'...'}；自定义控制器仅支持 {mode:'http',url:'...'}。"
           }
         },
         "required": [
-          "name"
+          "name",
+          "callback"
         ],
         "additionalProperties": false
-      },
-      "unsupportedReason": "需要宿主进程内的自定义回调代码，JSON 接口无法提供；请改用 Agent 进程或自定义控制器库。"
+      }
     },
     {
       "methodId": "maafw.MaaAgentServerRegisterCustomAction",
@@ -9040,7 +9062,7 @@
         },
         {
           "name": "action",
-          "type": "unsupported-callback",
+          "type": "callback-pointer",
           "hidden": true
         },
         {
@@ -9057,14 +9079,18 @@
         "properties": {
           "name": {
             "type": "string"
+          },
+          "callback": {
+            "type": "object",
+            "description": "桥侧回调配置：识别/自定义动作支持 {mode:'http',url:'http://127.0.0.1:端口/路径'} 或 {mode:'fixed',return:true,box:[x,y,w,h],detail:'...'}；自定义控制器仅支持 {mode:'http',url:'...'}。"
           }
         },
         "required": [
-          "name"
+          "name",
+          "callback"
         ],
         "additionalProperties": false
-      },
-      "unsupportedReason": "需要宿主进程内的自定义回调代码，JSON 接口无法提供；请改用 Agent 进程或自定义控制器库。"
+      }
     },
     {
       "methodId": "maafw.MaaAgentServerAddResourceSink",

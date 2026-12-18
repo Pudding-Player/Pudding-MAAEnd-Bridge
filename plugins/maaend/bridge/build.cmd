@@ -96,7 +96,7 @@ if errorlevel 1 (
 )
 
 echo [3/5] Building maaend_bridge.dll ...
-cl %COMMON% /O2 /MT "%ROOT%\dll_entry.cpp" /Fo"%OUT%\\" /Fe"%OUT%\maaend_bridge.dll" /link /DLL /INCREMENTAL:NO windowsapp.lib ws2_32.lib bcrypt.lib advapi32.lib
+cl %COMMON% /O2 /MT "%ROOT%\dll_entry.cpp" /Fo"%OUT%\\" /Fe"%OUT%\maaend_bridge.dll" /link /DLL /INCREMENTAL:NO windowsapp.lib ws2_32.lib bcrypt.lib advapi32.lib winhttp.lib comctl32.lib ole32.lib user32.lib gdi32.lib shell32.lib
 if errorlevel 1 (
   echo    maaend_bridge.dll build failed.
   exit /b 1

@@ -11,7 +11,7 @@ namespace maaend::control {
 
 inline constexpr uint32_t kMagicRequest = 0x4D414531;  // MAE1
 inline constexpr uint32_t kMagicReply = 0x4D414532;    // MAE2
-inline constexpr uint32_t kAbiVersion = 1;
+inline constexpr uint32_t kAbiVersion = 2;
 inline constexpr uint32_t kCommandStart = 1;
 inline constexpr uint32_t kCommandStop = 2;
 inline constexpr size_t kTokenMax = 128;
@@ -22,6 +22,7 @@ struct Request {
   uint32_t command = 0;
   uint32_t reserved = 0;
   uint32_t port = 0;
+  uint32_t upstreamPort = 0;
   char token[kTokenMax] = {};
 };
 
