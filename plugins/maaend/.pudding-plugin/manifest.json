@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "maaend",
   "name": "MaaEnd",
-  "version": "0.5.0",
+  "version": "0.5.0+1",
   "versionUrl": "https://cnb.cool/pudding-player/Pudding/-/git/raw/main/.github/updates/plugins/maaend.json",
   "description": "连接原版 MaaEnd，开放任务、选项、配置业务契约，并经宿主内注入桥调用已加载的 MaaFramework C API、自定义回调与全部桌面命令适配。",
   "officialSource": {

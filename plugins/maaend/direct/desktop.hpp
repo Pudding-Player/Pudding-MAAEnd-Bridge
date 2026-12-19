@@ -60,6 +60,24 @@ inline std::filesystem::path DesktopProgram() {
   return {};
 }
 
+// MXU 的托盘入口也会执行自动任务。只在能确认未指定启动实例时使用，
+// 不改变用户的启动计划，也不在后台启动失败时改开前台。
+inline bool CanStartInTray(const std::filesystem::path& directory) {
+  const auto path = directory / L"config" / L"mxu-MaaEnd.json";
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(path, ec) ||
+      std::filesystem::file_size(path, ec) > 16 * 1024 * 1024 || ec) return false;
+  std::ifstream stream(path, std::ios::binary);
+  if (!stream) return false;
+  std::string text((std::istreambuf_iterator<char>(stream)), {});
+  if (text.starts_with("\xef\xbb\xbf")) text.erase(0, 3);
+  Obj config, settings;
+  if (!ParseJsonObject(text, config) || !TryGetObject(config, L"settings", settings)) return false;
+  auto target = settings.TryLookup(L"autoStartInstanceId");
+  return !target || target.ValueType() == mcp::Type::Null ||
+         (target.ValueType() == mcp::Type::String && target.GetString().empty());
+}
+
 inline Obj ConnectDesktop(BridgeContext& ctx, const Obj& args) {
   const auto preferred = ctx.options->upstream_port;
   auto port = runtime::DiscoverUpstreamPort(preferred, true);
@@ -71,8 +89,11 @@ inline Obj ConnectDesktop(BridgeContext& ctx, const Obj& args) {
       const auto exe = DesktopProgram();
       if (exe.empty()) return MakeError("not_installed", "未找到 MaaEnd 的安装目录，请先打开 MaaEnd 再连接。");
       const bool silent = args.GetNamedBoolean(L"launchSilently", false);
-      if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", exe.c_str(), nullptr,
-          exe.parent_path().c_str(), silent ? SW_SHOWMINNOACTIVE : SW_SHOWNORMAL)) <= 32)
+      if (silent && !CanStartInTray(exe.parent_path()))
+        return MakeError("startup_tasks", "请检查 MaaEnd 的自动执行设置。为避免启动任务，本次没有打开软件。");
+      const auto* mode = silent ? L"--autostart" : L"--skip-startup-tasks";
+      if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", exe.c_str(), mode,
+          exe.parent_path().c_str(), silent ? SW_HIDE : SW_SHOWNORMAL)) <= 32)
         return MakeError("start_failed", "无法打开 MaaEnd，请检查安装位置和运行权限。");
       submission_possible = true;
       launched = true;
