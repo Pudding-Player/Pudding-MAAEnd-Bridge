@@ -1,8 +1,8 @@
 {
   "id": "maaend",
-  "version": "0.4.0",
-  "releaseUrl": "https://cnb.cool/pudding-player/Pudding/-/releases/tag/maaend-v0.4.0",
-  "downloadUrl": "https://cnb.cool/pudding-player/Pudding/-/releases/download/maaend-v0.4.0/maaend-0.4.0-win-x64.zip",
+  "version": "0.5.0",
+  "releaseUrl": "https://cnb.cool/pudding-player/Pudding/-/releases/tag/maaend-v0.5.0",
+  "downloadUrl": "https://cnb.cool/pudding-player/Pudding/-/releases/download/maaend-v0.5.0/maaend-0.5.0-win-x64.zip",
   "notes": [
     "在空闲实例中添加或移除单个任务，保留其他同名条目。",
     "添加任务时按默认选择初始化嵌套选项，保存后核对变更。"

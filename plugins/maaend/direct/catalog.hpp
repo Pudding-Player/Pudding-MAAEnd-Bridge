@@ -45,7 +45,8 @@ struct Tool {
 
 inline constexpr Tool kTools[] = {
     {"connection.status", "核对本机 MaaEnd 项目、版本、心跳与宿主注入桥状态。", kNoArgs},
-    {"connection.connect", "连接本机正在运行的 MaaEnd；必要时把本体桥注入宿主进程并核对结果。", kNoArgs},
+    {"connection.connect", "连接 MaaEnd，按连接设置决定是否启动软件并等待服务就绪。", LR"({"type":"object","properties":{"startIfNotRunning":{"type":"boolean","default":false},"launchSilently":{"type":"boolean","default":false}},"additionalProperties":false})"},
+    {"connection.disconnect", "断开 MaaEnd 连接，保留已打开的软件。", kNoArgs},
     {"connection.catalog", "按分组分页查看 MaaEnd 实时任务、选项和适配器工具。", kSearchArgs},
     {"connection.describe", "查看指定方法的来源、参数与可用条件。", kDescribeArgs},
     {"api.search", "默认或 group=host 检索宿主本次声明及设置，tasks 查启动入口，settings 查全部设置，appSettings 与 instanceSettings 分别查应用及实例设置。runtime 查看 MXU 桌面命令与宿主内注入桥暴露的 MaaFramework C API，tools 查插件工具。", kSearchArgs},
@@ -205,6 +206,8 @@ inline std::wstring Label(const CatalogFetch& catalog, const Obj& object, const 
   return name.empty() || name[0] == L'$' ? fallback : name;
 }
 
+inline thread_local bool manually_disconnected = false;
+
 inline Obj Connection(BridgeContext& ctx) {
   Obj result;
   const auto catalog = FetchCatalog(ctx);
@@ -223,7 +226,7 @@ inline Obj Connection(BridgeContext& ctx) {
       if (TryGetObject(catalog.iface, L"option", options)) InsertInt(result, L"optionCount", options.Size());
     }
   }
-  InsertBool(result, L"connected", alive);
+  InsertBool(result, L"serviceConnected", alive);
   if (alive) {
     const auto nativeHost=native::Fetch(ctx);
     unsigned mapped = 0;
@@ -236,6 +239,9 @@ inline Obj Connection(BridgeContext& ctx) {
   }
   const auto injected = runtime::ProbeBridge();
   const bool injected_alive = injected.reachable && injected.policy_ok && injected.image_ok;
+  InsertBool(result, L"connected", alive && injected_alive);
+  if (manually_disconnected) InsertBool(result, L"enabled", false);
+  if (alive && !injected_alive) InsertStrUtf8(result, L"reason", "MaaEnd 已打开，请点击连接。");
   InsertBool(result, L"nativeConnected", injected_alive);
   InsertBool(result, L"injected", injected_alive);
   if (injected.reachable) {
@@ -699,12 +705,27 @@ inline Obj Registered(const Obj& args, bool search) {
   return result;
 }
 
+}  // namespace maaend::direct
+#include "desktop.hpp"
+namespace maaend::direct {
+
 inline Obj Invoke(BridgeContext& ctx, const std::string& name, const Obj& args) {
   if (name == "connection.status") return Connection(ctx);
   if (name == "connection.connect") {
-    const auto attached = runtime::Connect(ctx);
-    if (attached.HasKey(L"error")) return attached;
-    return Connection(ctx);
+    manually_disconnected = false;
+    return ConnectDesktop(ctx, args);
+  }
+  if (name == "connection.disconnect") {
+    manually_disconnected = true;
+    auto probe = runtime::ProbeBridge();
+    if (probe.reachable) {
+      submission_possible = true;
+      auto reply = runtime::BridgeRequest(probe.connection, "/bridge/stop", Obj{}, 5000, true);
+      if (reply.HasKey(L"error")) return reply;
+      for (int step=0; step<12 && runtime::ProbeBridge().reachable; ++step) Sleep(150);
+      if (runtime::ProbeBridge().reachable) return MakeError("disconnect_pending", "MaaEnd 正在断开，请稍后查看连接状态。");
+    }
+    return Obj::Parse(LR"({"connected":false,"enabled":false})");
   }
   const bool search = name == "connection.catalog" || name == "api.search";
   const auto id = Field(args, L"methodId");

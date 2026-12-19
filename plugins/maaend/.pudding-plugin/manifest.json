@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "maaend",
   "name": "MaaEnd",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "versionUrl": "https://cnb.cool/pudding-player/Pudding/-/git/raw/main/.github/updates/plugins/maaend.json",
   "description": "连接原版 MaaEnd，开放任务、选项、配置业务契约，并经宿主内注入桥调用已加载的 MaaFramework C API、自定义回调与全部桌面命令适配。",
   "officialSource": {
@@ -13,7 +13,7 @@
     "bytes": 47153216,
     "sha256": "27beaf49a964b80c6334470a709e19a92a9374e0ab34f4c6758e08159a89db11",
     "urls": [
-      "https://cnb.cool/pudding-player/Pudding/-/releases/download/maaend-v0.4.0/maaend-0.4.0-source.tar.gz",
+      "https://cnb.cool/pudding-player/Pudding/-/releases/download/maaend-v0.5.0/maaend-0.5.0-source.tar.gz",
       "https://codeload.github.com/MaaEnd/MaaEnd/tar.gz/d2fe94cd162f96b6f50efe13645365071cfa39b4"
     ]
   },
@@ -430,21 +430,18 @@
         "searchProvider": false
       },
       "connection.connect": {
-        "effect": "readOnly",
-        "effectIsDynamic": false,
-        "concurrencySafe": true,
-        "risk": "observe",
-        "concurrency": "readParallel",
+        "concurrencySafe": false,
+        "verification": "state",
+        "timeoutMs": 95000,
+        "effect": "externalWrite",
+        "exposure": "onDemand",
+        "risk": "high",
         "modelUsage": "none",
-        "maxResultChars": 24000,
-        "deferred": true,
-        "alwaysLoad": false,
-        "exposure": "always",
+        "concurrency": "gameExclusive",
         "promptVisible": false,
-        "timeoutMs": 60000,
-        "verification": "none",
-        "idempotency": "safeRetry",
-        "searchProvider": false
+        "idempotency": "neverRetry",
+        "deferred": true,
+        "unattended": "forbidden"
       },
       "api.invoke": {
         "effect": "externalWrite",
@@ -458,6 +455,20 @@
         "deferred": true,
         "exposure": "onDemand",
         "promptVisible": false,
+        "unattended": "forbidden"
+      },
+      "connection.disconnect": {
+        "concurrencySafe": false,
+        "verification": "state",
+        "timeoutMs": 20000,
+        "effect": "externalWrite",
+        "exposure": "onDemand",
+        "risk": "high",
+        "modelUsage": "none",
+        "concurrency": "gameExclusive",
+        "promptVisible": false,
+        "idempotency": "neverRetry",
+        "deferred": true,
         "unattended": "forbidden"
       }
     },
@@ -484,6 +495,7 @@
     "status": "plugin.maaend.connection.status",
     "connect": "plugin.maaend.connection.connect",
     "catalog": "plugin.maaend.connection.catalog",
-    "describe": "plugin.maaend.connection.describe"
+    "describe": "plugin.maaend.connection.describe",
+    "disconnect": "plugin.maaend.connection.disconnect"
   }
 }

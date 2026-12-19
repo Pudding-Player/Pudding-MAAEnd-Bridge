@@ -17,6 +17,7 @@
   "providerTools": [
     "connection.status",
     "connection.connect",
+    "connection.disconnect",
     "connection.catalog",
     "connection.describe",
     "api.search",

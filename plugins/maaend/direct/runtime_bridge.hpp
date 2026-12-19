@@ -297,18 +297,18 @@ inline DWORD FindHostPid(int upstream_port, std::string& error) {
 
 // MXU 在配置端口被占用时会自动顺延。只发现真实 x64 宿主拥有的回环监听，
 // 再核对官方只读心跳；注入桥自己的端口及已退出进程的残留端口不能作为上游。
-inline int DiscoverUpstreamPort(int preferred) {
+inline int DiscoverUpstreamPort(int preferred, bool require_heartbeat = false) {
   DWORD bytes = 0;
   GetExtendedTcpTable(nullptr, &bytes, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
-  if (!bytes) return preferred;
+  if (!bytes) return require_heartbeat ? 0 : preferred;
   std::vector<unsigned char> data(bytes);
   if (GetExtendedTcpTable(data.data(), &bytes, FALSE, AF_INET,
-                         TCP_TABLE_OWNER_PID_LISTENER, 0) != NO_ERROR) return preferred;
+                         TCP_TABLE_OWNER_PID_LISTENER, 0) != NO_ERROR) return require_heartbeat ? 0 : preferred;
   const auto* table = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(data.data());
   std::set<int> candidates;
   for (DWORD i = 0; i < table->dwNumEntries; ++i) {
     const auto& row = table->table[i];
-    if (ntohl(row.dwLocalAddr) != INADDR_LOOPBACK) continue;
+    if (ntohl(row.dwLocalAddr) != INADDR_LOOPBACK && row.dwLocalAddr != INADDR_ANY) continue;
     const int port = ntohs(static_cast<u_short>(row.dwLocalPort));
     std::string error;
     const DWORD host = FindHostPid(port, error);
@@ -330,7 +330,7 @@ inline int DiscoverUpstreamPort(int preferred) {
     if (port != preferred && responds(port)) available.push_back(port);
   }
   // 多个宿主时保留显式配置，不能替用户猜选实例。
-  return available.size() == 1 ? available.front() : preferred;
+  return available.size() == 1 ? available.front() : (require_heartbeat ? 0 : preferred);
 }
 
 inline int ChoosePort(std::string& error) {
