@@ -92,8 +92,7 @@ int main(int argc, char**) {
       options.upstream_port = static_cast<int>(port);
     }
   }
-  maaend::WinHttpTransport transport(options);
-  maaend::BridgeContext ctx{&transport, &options};
+  maaend::BridgeContext ctx{nullptr, &options};
   std::vector<char> buffer(maaend::kMaxInboundBody + 2);
   while (true) {
     std::cin.getline(buffer.data(), buffer.size());
@@ -105,6 +104,9 @@ int main(int argc, char**) {
     }
     if (!std::cin && std::cin.gcount() == 0) break;
     try {
+      options.upstream_port = maaend::direct::runtime::DiscoverUpstreamPort(options.upstream_port);
+      maaend::WinHttpTransport transport(options);
+      ctx.transport = &transport;
       const auto reply = HandleLine(ctx, buffer.data());
       if (!reply.body.empty()) std::cout << reply.body << std::endl;
     } catch (...) {

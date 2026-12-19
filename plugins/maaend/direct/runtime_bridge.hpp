@@ -295,6 +295,44 @@ inline DWORD FindHostPid(int upstream_port, std::string& error) {
   return hosts.front();
 }
 
+// MXU 在配置端口被占用时会自动顺延。只发现真实 x64 宿主拥有的回环监听，
+// 再核对官方只读心跳；注入桥自己的端口及已退出进程的残留端口不能作为上游。
+inline int DiscoverUpstreamPort(int preferred) {
+  DWORD bytes = 0;
+  GetExtendedTcpTable(nullptr, &bytes, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
+  if (!bytes) return preferred;
+  std::vector<unsigned char> data(bytes);
+  if (GetExtendedTcpTable(data.data(), &bytes, FALSE, AF_INET,
+                         TCP_TABLE_OWNER_PID_LISTENER, 0) != NO_ERROR) return preferred;
+  const auto* table = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(data.data());
+  std::set<int> candidates;
+  for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+    const auto& row = table->table[i];
+    if (ntohl(row.dwLocalAddr) != INADDR_LOOPBACK) continue;
+    const int port = ntohs(static_cast<u_short>(row.dwLocalPort));
+    std::string error;
+    const DWORD host = FindHostPid(port, error);
+    if (host && host == row.dwOwningPid) candidates.insert(port);
+  }
+  auto responds = [](int port) {
+    BridgeOptions options;
+    options.upstream_port = port;
+    options.upstream_receive_timeout_ms = 500;
+    WinHttpTransport transport(options);
+    const auto reply = transport.Request({"GET", "/api/heartbeat", ""});
+    Obj body;
+    return !reply.network_error && reply.status == 200 &&
+           ParseJsonObject(reply.body, body) && body.GetNamedBoolean(L"ok", false);
+  };
+  if (candidates.contains(preferred) && responds(preferred)) return preferred;
+  std::vector<int> available;
+  for (int port : candidates) {
+    if (port != preferred && responds(port)) available.push_back(port);
+  }
+  // 多个宿主时保留显式配置，不能替用户猜选实例。
+  return available.size() == 1 ? available.front() : preferred;
+}
+
 inline int ChoosePort(std::string& error) {
   DWORD bytes = 0;
   GetExtendedTcpTable(nullptr, &bytes, FALSE, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0);

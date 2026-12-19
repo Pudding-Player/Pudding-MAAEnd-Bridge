@@ -19,6 +19,8 @@
 
 提供者的 `connection.connect` 在已有连接仍返回匹配当前镜像与策略的 `/status` 时复用；否则按本机服务端口找到 x64 的 `MaaEnd.exe`/`mxu.exe` 宿主，准备运行文件、选择回环端口与随机令牌、启动注入器并核对注入后的状态。宿主内已载入另一份或旧版本桥时，提示重新打开 MaaEnd 后连接；不强制结束或重启宿主。
 
+宿主因端口占用而自动顺延时，提供者从真实 x64 宿主拥有的回环监听中识别官方心跳，自动使用唯一可用的本机服务。配置端口仍可用时优先复用；多个宿主存在且配置端口不可用时不猜选目标。每次请求重新核对，宿主重启后无需重启 Pudding。
+
 应用与实例配置的字段契约从 MXU 的 `AppSettings`、`SavedInstance` 及其引用类型生成，使用 `app.settings.<字段>.get/set` 和 `instance.settings.<字段>.get/set`。根对象中的自定义主题和最后活动实例使用 `project.settings.<字段>.get/set`。分组为 `appSettings`、`instanceSettings` 和 `projectSettings`，`settings` 可统一检索。对象字段按提交的成员合并，保留未提交的成员；数组按本次完整值替换。实例身份字段只读，任务列表通过现有任务条目工具调整。
 
 写入必须携带读取所得的 `baseRevision` 和当前目录的 `catalogVersion`，通过官方条件保存取得新修订，再完整回读。配置冲突不重复提交。敏感成员只显示隐藏标记；重启生效的设置明确返回 `requiresRestart`，保存不等于本次进程已应用。

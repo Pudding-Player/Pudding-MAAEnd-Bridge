@@ -229,7 +229,6 @@ inline Obj Connection(BridgeContext& ctx) {
     unsigned mapped = 0;
     for (const auto& method : nativeHost.methods)
       if (method.GetObject().GetNamedBoolean(L"callable", false)) ++mapped;
-    InsertBool(result,L"nativeConnected",false);
     InsertInt(result,L"nativeCommandCount",nativeHost.methods.Size());
     InsertInt(result,L"nativeMappedCount",mapped);
     InsertBool(result,L"nativeMetadataOnly",mapped == 0);
@@ -237,6 +236,7 @@ inline Obj Connection(BridgeContext& ctx) {
   }
   const auto injected = runtime::ProbeBridge();
   const bool injected_alive = injected.reachable && injected.policy_ok && injected.image_ok;
+  InsertBool(result, L"nativeConnected", injected_alive);
   InsertBool(result, L"injected", injected_alive);
   if (injected.reachable) {
     InsertInt(result, L"injectedHostPid", static_cast<long long>(injected.connection.target_pid));

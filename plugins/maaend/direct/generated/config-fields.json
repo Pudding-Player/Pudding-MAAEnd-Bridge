@@ -80,7 +80,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "AppSettings.accentColor",
+      "description": "强调色",
       "source": "src/types/config.ts:125"
     },
     {
@@ -106,7 +106,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "强调色\n   内置皮肤；旧配置或未知标识按 default 处理。",
+      "description": "内置皮肤；旧配置或未知标识按 default 处理。",
       "source": "src/types/config.ts:127"
     },
     {
@@ -165,7 +165,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "AppSettings.backgroundImage",
+      "description": "背景图片路径",
       "source": "src/types/config.ts:131"
     },
     {
@@ -180,7 +180,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "背景图片路径",
+      "description": "背景图片不透明度 (0-100)",
       "source": "src/types/config.ts:132"
     },
     {
@@ -193,7 +193,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "背景图片不透明度 (0-100)\n   删除等危险操作是否需要二次确认",
+      "description": "删除等危险操作是否需要二次确认",
       "source": "src/types/config.ts:134"
     },
     {
@@ -233,7 +233,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "AppSettings.scheduledUpdateCheckEnabled",
+      "description": "是否每天定时检查更新，默认关闭",
       "source": "src/types/config.ts:138"
     },
     {
@@ -248,7 +248,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "是否每天定时检查更新，默认关闭",
+      "description": "每天检查更新的本地时间（HH:mm），默认 08:00",
       "source": "src/types/config.ts:139"
     },
     {
@@ -274,7 +274,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "每天检查更新的本地时间（HH:mm），默认 08:00",
+      "description": "AppSettings.windowSize",
       "source": "src/types/config.ts:140"
     },
     {
@@ -300,7 +300,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "AppSettings.windowPosition",
+      "description": "窗口位置",
       "source": "src/types/config.ts:141"
     },
     {
@@ -342,7 +342,7 @@
       "optional": true,
       "sensitive": true,
       "requiresRestart": false,
-      "description": "窗口位置",
+      "description": "AppSettings.mirrorChyan",
       "source": "src/types/config.ts:142"
     },
     {
@@ -365,7 +365,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "AppSettings.proxy",
+      "description": "代理设置",
       "source": "src/types/config.ts:143"
     },
     {
@@ -378,7 +378,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "代理设置",
+      "description": "是否在任务列表显示选项预览",
       "source": "src/types/config.ts:144"
     },
     {
@@ -391,7 +391,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "是否在任务列表显示选项预览",
+      "description": "右侧面板是否展开（连接+截图）",
       "source": "src/types/config.ts:145"
     },
     {
@@ -404,7 +404,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "右侧面板是否展开（连接+截图）",
+      "description": "连接设置卡片是否展开",
       "source": "src/types/config.ts:146"
     },
     {
@@ -417,7 +417,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "连接设置卡片是否展开",
+      "description": "实时截图卡片是否展开",
       "source": "src/types/config.ts:147"
     },
     {
@@ -446,7 +446,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "实时截图卡片是否展开",
+      "description": "实时截图帧率",
       "source": "src/types/config.ts:148"
     },
     {
@@ -460,7 +460,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "实时截图帧率",
+      "description": "已显示过的 welcome 内容 hash，用于判断内容变化时重新弹窗",
       "source": "src/types/config.ts:149"
     },
     {
@@ -473,7 +473,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "已显示过的 welcome 内容 hash，用于判断内容变化时重新弹窗",
+      "description": "右侧面板宽度",
       "source": "src/types/config.ts:150"
     },
     {
@@ -486,7 +486,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "右侧面板宽度",
+      "description": "右侧面板是否折叠",
       "source": "src/types/config.ts:151"
     },
     {
@@ -501,7 +501,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "右侧面板是否折叠",
+      "description": "添加任务面板高度",
       "source": "src/types/config.ts:152"
     },
     {
@@ -514,7 +514,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "添加任务面板高度",
+      "description": "开发模式，启用后允许 F5 刷新 UI",
       "source": "src/types/config.ts:153"
     },
     {
@@ -527,7 +527,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "开发模式，启用后允许 F5 刷新 UI",
+      "description": "新用户引导是否已完成",
       "source": "src/types/config.ts:154"
     },
     {
@@ -558,7 +558,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "新用户引导是否已完成",
+      "description": "快捷键设置",
       "source": "src/types/config.ts:155"
     },
     {
@@ -571,7 +571,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": true,
-      "description": "快捷键设置",
+      "description": "通信兼容模式，强制使用 TCP 而非 IPC",
       "source": "src/types/config.ts:156"
     },
     {
@@ -584,7 +584,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": true,
-      "description": "通信兼容模式，强制使用 TCP 而非 IPC",
+      "description": "Web 服务器是否启用（默认 true，重启生效）",
       "source": "src/types/config.ts:157"
     },
     {
@@ -597,7 +597,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": true,
-      "description": "Web 服务器是否启用（默认 true，重启生效）",
+      "description": "Web UI 允许局域网访问（绑定 0.0.0.0，重启生效）",
       "source": "src/types/config.ts:158"
     },
     {
@@ -612,7 +612,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": true,
-      "description": "Web UI 允许局域网访问（绑定 0.0.0.0，重启生效）",
+      "description": "Web 服务器监听端口（默认 12701，重启生效）",
       "source": "src/types/config.ts:159"
     },
     {
@@ -625,7 +625,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "Web 服务器监听端口（默认 12701，重启生效）",
+      "description": "关闭时最小化到托盘（默认 false）",
       "source": "src/types/config.ts:160"
     },
     {
@@ -638,7 +638,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": true,
-      "description": "关闭时最小化到托盘（默认 false）",
+      "description": "多开检测：同一目录已运行时唤起已有窗口（仅 Windows，默认 true，重启生效）",
       "source": "src/types/config.ts:161"
     },
     {
@@ -652,7 +652,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "多开检测：同一目录已运行时唤起已有窗口（仅 Windows，默认 true，重启生效）",
+      "description": "启动后自动执行的实例 ID（为空或 undefined 表示不自动执行）",
       "source": "src/types/config.ts:162"
     },
     {
@@ -665,7 +665,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "启动后自动执行的实例 ID（为空或 undefined 表示不自动执行）",
+      "description": "非开机自启动的手动启动场景下，是否也自动执行选定的实例（默认 false）",
       "source": "src/types/config.ts:163"
     },
     {
@@ -679,7 +679,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "非开机自启动的手动启动场景下，是否也自动执行选定的实例（默认 false）",
+      "description": "被删除的自动执行配置名称（用于提示用户）",
       "source": "src/types/config.ts:164"
     },
     {
@@ -693,7 +693,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "被删除的自动执行配置名称（用于提示用户）\n   前置动作轮询设备就绪后、连接前的额外延迟秒数（默认 5，仅通过编辑 mxu.json 修改）",
+      "description": "前置动作轮询设备就绪后、连接前的额外延迟秒数（默认 5，仅通过编辑 mxu.json 修改）",
       "source": "src/types/config.ts:166"
     },
     {
@@ -1338,7 +1338,7 @@
       "optional": true,
       "sensitive": false,
       "requiresRestart": false,
-      "description": "用户尚未查看的新增任务名称列表\n   自定义强调色列表",
+      "description": "自定义强调色列表",
       "source": "src/types/config.ts:182"
     },
     {
@@ -1356,5 +1356,5 @@
       "source": "src/types/config.ts:184"
     }
   ],
-  "version": "a239d365a0238a9aac27c39c7c5d973d5badf773b9b91dff0a182d82b0e20515"
+  "version": "7b34ea2bf52f651b2d5b0222c164574c9b26d58133312da74c689de8c79bdd28"
 }
